@@ -34,4 +34,4 @@
 - [x] 5.1 Run `make fmt`, `go build ./...`, `go test ./...`, and `make lint`; fix all failures.
 - [x] 5.2 Run `make swagger` and confirm `docs/swagger.{yaml,json,go}` contain the four new routes and none of the removed ones.
 - [x] 5.3 Update `docs/architecture/api-and-auth.md` with the new route table and the old-to-new endpoint mapping, and `docs/architecture/domain-flows.md` with the four report descriptions and accounting scope.
-- [ ] 5.4 Smoke-test each endpoint manually (xlsx/csv/pdf) against a local database and confirm Spanish headers, sections, and totals; record the result in the change notes.
+- [x] 5.4 Smoke-test each endpoint manually (xlsx/csv/pdf) against a local database and confirm Spanish headers, sections, and totals; record the result in the change notes. (Confirmed manually by the user; no result details recorded here.)
