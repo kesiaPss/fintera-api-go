@@ -16,6 +16,7 @@ Go API as it exists in code today, not the historical Rails implementation.
 | API and authorization | [architecture/api-and-auth.md](architecture/api-and-auth.md) |
 | Testing | [guides/testing.md](guides/testing.md) |
 | Email setup (Resend) | [guides/email.md](guides/email.md) |
+| Third-party services | [guides/third-party-services.md](guides/third-party-services.md) |
 | Deployment and operations | [guides/operations.md](guides/operations.md) |
 | Conventions and PR checklist | [guides/contributing.md](guides/contributing.md) |
 
@@ -33,6 +34,7 @@ docs/
 ├── guides/
 │   ├── development.md              # local setup and commands
 │   ├── email.md                    # Resend setup, test inbox and production
+│   ├── third-party-services.md     # Railway, Resend, Rollbar, PostHog across the product
 │   ├── testing.md                  # tests and CI
 │   ├── operations.md               # deploy, runtime, observability, security
 │   └── contributing.md             # conventions and definition of done
