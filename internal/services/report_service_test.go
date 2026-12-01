@@ -38,6 +38,14 @@ func (m *mockContractRepository) FindByUser(ctx context.Context, userID uint) ([
 	}
 	return nil, nil
 }
+
+func (m *mockContractRepository) PortfolioContractsByApplicants(ctx context.Context, userIDs []uint) ([]models.PortfolioContractRow, error) {
+	return nil, nil
+}
+
+func (m *mockContractRepository) ClientIDsWithOverdueInstallments(ctx context.Context, userIDs []uint) (map[uint]bool, error) {
+	return nil, nil
+}
 func (m *mockContractRepository) Create(ctx context.Context, contract *models.Contract) error {
 	return nil
 }

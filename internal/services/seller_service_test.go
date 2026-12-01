@@ -66,6 +66,10 @@ func TestSellerServiceList(t *testing.T) {
 	first := &models.User{ID: 1, FullName: "Ana", Role: models.RoleSeller, Status: models.StatusActive, Score: 90, ScoreLevel: models.ScoreLevelHigh}
 	second := &models.User{ID: 2, FullName: "Beto", Role: models.RoleSeller, Status: models.StatusActive, Score: 70, ScoreLevel: ""}
 	sellers := newFakeSellerRepo(first, second)
+	// The client is registered for the portfolio count only: ListActive must
+	// keep returning the two sellers.
+	owned := &models.User{ID: 7, FullName: "Cliente", Role: models.RoleUser, Status: models.StatusActive, CreatedBy: &first.ID}
+	sellers.byID[owned.ID] = owned
 	assignments := newFakeAssignmentRepo()
 	assignments.sales[first.ID] = 4
 	service := NewSellerService(sellers, assignments)
@@ -79,6 +83,12 @@ func TestSellerServiceList(t *testing.T) {
 	}
 	if list[0].SalesCount != 4 || list[0].ScoreLevel != models.ScoreLevelHigh {
 		t.Fatalf("first seller = %+v", list[0])
+	}
+	if list[0].ClientsCount != 1 {
+		t.Fatalf("first seller clients = %d, want 1", list[0].ClientsCount)
+	}
+	if list[1].ClientsCount != 0 {
+		t.Fatalf("second seller clients = %d, want 0", list[1].ClientsCount)
 	}
 	if list[1].ScoreLevel != models.ScoreLevelMedium {
 		t.Fatalf("fallback level = %q", list[1].ScoreLevel)

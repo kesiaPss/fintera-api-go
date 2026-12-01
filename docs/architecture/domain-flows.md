@@ -113,6 +113,29 @@ The transaction/lock protocol currently covers reassignment and acceptance.
 Cancellation (including ledger writes), rejection, expiration, and automated
 assignment backfill remain follow-up work and do not claim the same atomicity.
 
+### Seller client portfolio (`UserService.SellerClients` / `ReassignClients`)
+
+- A seller's portfolio is the clients (`role = user`) that seller registered,
+  identified by `users.created_by`. Only sellers own a portfolio: `GET /users`
+  reports `clients_count` for seller rows and `null` for admins and clients, and
+  the portfolio endpoints are admin-only.
+- `GET /users/{user_id}/clients` returns one page of clients with their contract
+  lines (id, lot, project, status), the reserved lot when there is no contract,
+  and a derived `state`: `active` (approved/signed contract), `mora` (such a
+  contract with an overdue installment), `reservation` (reserved lot, no
+  contract) or `prospect` (neither). The `summary` block counts the whole
+  filtered portfolio, not the current page, so the header subtotal stays
+  consistent. Cancelled and rejected contracts are excluded, and historical
+  imports (`historical_client`) are not part of a live book.
+- `POST /users/{user_id}/clients/reassign` (`target_seller_id`, `client_ids`,
+  optional `reason`) moves only the portfolio: contracts, payments and
+  commissions keep their original seller. The target must be an active seller,
+  and the `UPDATE` keeps `created_by = origin` in its predicate, so a client that
+  moved concurrently is skipped instead of taken from its new owner; the response
+  reports `reassigned` and `remaining` and the UI surfaces a partial move.
+- Every moved client writes one `REASSIGN` / `User` audit entry naming the
+  origin, the target and the reason.
+
 ### Close (`ContractService.Close`)
 
 - Recalculate ledger balance; requires `balance >= 0`.

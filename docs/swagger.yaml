@@ -64,6 +64,11 @@ definitions:
         type: string
       rtn:
         type: string
+      seller_id:
+        description: |-
+          SellerID registers the client in that seller's portfolio instead of the
+          caller's. Admin only: the seller clients page sends it on "Nuevo cliente".
+        type: integer
     required:
     - email
     type: object
@@ -115,6 +120,17 @@ definitions:
         type: number
     required:
     - amount
+    type: object
+  handlers.ReassignClientsRequest:
+    properties:
+      client_ids:
+        items:
+          type: integer
+        type: array
+      reason:
+        type: string
+      target_seller_id:
+        type: integer
     type: object
   handlers.RefreshRequest:
     properties:
@@ -2154,6 +2170,10 @@ paths:
         in: query
         name: status
         type: string
+      - description: 'Admin only: restrict to one seller''s contracts'
+        in: query
+        name: seller_id
+        type: integer
       produces:
       - application/json
       responses:
@@ -5607,8 +5627,9 @@ paths:
     get:
       consumes:
       - application/json
-      description: 'Get a paginated list of users. Each user includes clients_count:
-        the number of active clients (role=user) created by that user.'
+      description: 'Get a paginated list of users. Seller rows include clients_count:
+        the number of active clients (role=user) that seller registered. Admin and
+        client rows report null: only sellers own a client portfolio.'
       parameters:
       - default: 1
         description: Page number
@@ -5712,8 +5733,8 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get a user by ID, including clients_count for the active clients
-        they created.
+      description: Get a user by ID, including clients_count for the seller's active
+        clients (null for other roles) and the creator that registered the user.
       parameters:
       - description: User ID
         in: path
@@ -5831,6 +5852,88 @@ paths:
       security:
       - BearerAuth: []
       summary: Change Password
+      tags:
+      - Users
+  /users/{user_id}/clients:
+    get:
+      description: |-
+        Clients registered by one seller, each with its contract lines,
+        reserved lot, derived state and creator. Admin only.
+      parameters:
+      - description: Seller user ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      - description: Search by client name, email or lot
+        in: query
+        name: search_term
+        type: string
+      - default: 1
+        description: Page number
+        in: query
+        name: page
+        type: integer
+      - default: 50
+        description: Items per page
+        in: query
+        name: per_page
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List a seller's clients
+      tags:
+      - Users
+  /users/{user_id}/clients/reassign:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Moves the selected clients to another active seller. Contracts,
+        payments and commissions keep their original seller. Admin only.
+      parameters:
+      - description: Origin seller user ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      - description: Reassignment
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.ReassignClientsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Reassign a seller's clients
       tags:
       - Users
   /users/{user_id}/contracts:

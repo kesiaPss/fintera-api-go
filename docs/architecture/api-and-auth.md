@@ -97,6 +97,7 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | View all contracts/payments/projects/lots | no | yes | yes |
 | Analytics, reports, audits, seller dashboard | no | yes | yes |
 | Delete/toggle/restore users | no | no | yes |
+| Seller client portfolio (`GET /users/:id/clients`, reassign) | no | no | yes |
 | Approve/reject/cancel/reopen/capital repayment contracts | no | no | yes |
 | Approve/reject/undo payments | no | no | yes |
 | Create/update/delete projects and lots | no | no | yes |
@@ -111,6 +112,8 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | `DELETE` | `/users/:user_id` |
 | `PUT` | `/users/:user_id/toggle_status` |
 | `POST` | `/users/:user_id/restore` |
+| `GET` | `/users/:user_id/clients` |
+| `POST` | `/users/:user_id/clients/reassign` |
 | `GET` | `/users/:user_id/identity_documents` |
 | `POST` | `/users/:user_id/identity_documents` |
 | `DELETE` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id` |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,6 +37,20 @@ type UserRepository interface {
 	CountByRole(ctx context.Context) (map[string]int64, error)
 	CountHistoricalClients(ctx context.Context) (int64, error)
 	CountActiveClientsByCreator(ctx context.Context, creatorIDs []uint) (map[uint]int64, error)
+	// CountAllClientsByCreator is CountActiveClientsByCreator without the status
+	// filter: the portfolio page shows inactive clients too, so its subtotal and
+	// the remaining count after a reassignment must include them.
+	CountAllClientsByCreator(ctx context.Context, creatorIDs []uint) (map[uint]int64, error)
+	// ListClientsByCreator pages one seller's client portfolio. Historical
+	// imports are excluded: they are migrated sales records, not a live book.
+	ListClientsByCreator(ctx context.Context, creatorID uint, search string, page, perPage int) ([]models.User, int64, error)
+	// FindClientsOwnedBy returns the given clients that are still owned by
+	// ownerID. It is the reassignment precondition, so a client moved by a
+	// concurrent request is skipped instead of stolen from its new owner.
+	FindClientsOwnedBy(ctx context.Context, ownerID uint, clientIDs []uint) ([]models.User, error)
+	// ReassignClients moves clients to another owner. Only clients still owned
+	// by fromID are updated; the affected row count is returned.
+	ReassignClients(ctx context.Context, clientIDs []uint, fromID, toID uint) (int64, error)
 }
 
 type userRepository struct {
@@ -109,6 +124,118 @@ func (r *userRepository) CountActiveClientsByCreator(ctx context.Context, creato
 		}
 	}
 	return counts, nil
+}
+
+// CountAllClientsByCreator counts clients per creator without the status filter.
+func (r *userRepository) CountAllClientsByCreator(ctx context.Context, creatorIDs []uint) (map[uint]int64, error) {
+	counts := make(map[uint]int64, len(creatorIDs))
+	if len(creatorIDs) == 0 {
+		return counts, nil
+	}
+
+	type row struct {
+		CreatedBy uint
+		Count     int64
+	}
+	var rows []row
+	if err := r.db.WithContext(ctx).
+		Model(&models.User{}).
+		Select("created_by, count(*) as count").
+		Where("discarded_at IS NULL").
+		Where("role = ?", models.RoleUser).
+		Where("historical_client = ?", false).
+		Where("created_by IN ?", creatorIDs).
+		Group("created_by").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range rows {
+		if item.CreatedBy != 0 {
+			counts[item.CreatedBy] = item.Count
+		}
+	}
+	return counts, nil
+}
+
+// ListClientsByCreator pages the clients a seller registered. Search matches the
+// client's name or email, or the lot/project of any of their contracts, because
+// the page advertises "Buscar cliente, correo o lote".
+func (r *userRepository) ListClientsByCreator(ctx context.Context, creatorID uint, search string, page, perPage int) ([]models.User, int64, error) {
+	var clients []models.User
+	var total int64
+
+	db := r.db.WithContext(ctx).
+		Model(&models.User{}).
+		Where("discarded_at IS NULL").
+		Where("role = ?", models.RoleUser).
+		Where("historical_client = ?", false).
+		Where("created_by = ?", creatorID)
+
+	if term := strings.TrimSpace(search); term != "" {
+		like := "%" + term + "%"
+		db = db.Where(
+			"full_name ILIKE ? OR email ILIKE ? OR EXISTS ("+
+				"SELECT 1 FROM contracts"+
+				" JOIN lots ON lots.id = contracts.lot_id"+
+				" JOIN projects ON projects.id = lots.project_id"+
+				" WHERE contracts.applicant_user_id = users.id"+
+				" AND (lots.name ILIKE ? OR projects.name ILIKE ?))",
+			like, like, like, like,
+		)
+	}
+
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	query := db.Order("users.created_at DESC")
+	if perPage > 0 {
+		if page < 1 {
+			page = 1
+		}
+		query = query.Offset((page - 1) * perPage).Limit(perPage)
+	}
+	err := query.Find(&clients).Error
+	return clients, total, err
+}
+
+// FindClientsOwnedBy returns the existing, non-discarded clients of clientIDs
+// that are still owned by ownerID.
+func (r *userRepository) FindClientsOwnedBy(ctx context.Context, ownerID uint, clientIDs []uint) ([]models.User, error) {
+	if len(clientIDs) == 0 {
+		return nil, nil
+	}
+	var clients []models.User
+	err := r.db.WithContext(ctx).
+		Where("discarded_at IS NULL").
+		Where("role = ?", models.RoleUser).
+		Where("created_by = ?", ownerID).
+		Where("id IN ?", clientIDs).
+		Find(&clients).Error
+	return clients, err
+}
+
+// ReassignClients moves the listed clients from fromID to toID. The owner
+// predicate is part of the UPDATE, so a client that moved concurrently is not
+// overwritten; the number of rows actually moved is returned.
+func (r *userRepository) ReassignClients(ctx context.Context, clientIDs []uint, fromID, toID uint) (int64, error) {
+	if len(clientIDs) == 0 {
+		return 0, nil
+	}
+	result := r.db.WithContext(ctx).
+		Model(&models.User{}).
+		Where("discarded_at IS NULL").
+		Where("role = ?", models.RoleUser).
+		Where("created_by = ?", fromID).
+		Where("id IN ?", clientIDs).
+		Updates(map[string]interface{}{
+			"created_by": toID,
+			"updated_at": time.Now(),
+		})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	return result.RowsAffected, nil
 }
 
 func (r *userRepository) FindByID(ctx context.Context, id uint) (*models.User, error) {

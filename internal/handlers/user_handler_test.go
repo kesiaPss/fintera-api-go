@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -98,10 +99,50 @@ type mockUserRepo struct {
 	repository.UserRepository
 	mockList            func(ctx context.Context, query *repository.ListQuery) ([]models.User, int64, error)
 	mockFindByID        func(ctx context.Context, id uint) (*models.User, error)
+	mockFindByIDs       func(ctx context.Context, ids []uint) ([]models.User, error)
 	mockUpdate          func(ctx context.Context, user *models.User) error
 	mockClientCount     func(ctx context.Context, creatorIDs []uint) (map[uint]int64, error)
 	mockCountByRole     func(ctx context.Context) (map[string]int64, error)
 	mockHistoricalCount func(ctx context.Context) (int64, error)
+	mockListClients     func(ctx context.Context, creatorID uint, search string, page, perPage int) ([]models.User, int64, error)
+	mockOwnedClients    func(ctx context.Context, ownerID uint, clientIDs []uint) ([]models.User, error)
+	mockReassign        func(ctx context.Context, clientIDs []uint, fromID, toID uint) (int64, error)
+	mockAllClientCount  func(ctx context.Context, creatorIDs []uint) (map[uint]int64, error)
+}
+
+func (m *mockUserRepo) ListClientsByCreator(ctx context.Context, creatorID uint, search string, page, perPage int) ([]models.User, int64, error) {
+	if m.mockListClients != nil {
+		return m.mockListClients(ctx, creatorID, search, page, perPage)
+	}
+	return nil, 0, nil
+}
+
+func (m *mockUserRepo) FindClientsOwnedBy(ctx context.Context, ownerID uint, clientIDs []uint) ([]models.User, error) {
+	if m.mockOwnedClients != nil {
+		return m.mockOwnedClients(ctx, ownerID, clientIDs)
+	}
+	return nil, nil
+}
+
+func (m *mockUserRepo) ReassignClients(ctx context.Context, clientIDs []uint, fromID, toID uint) (int64, error) {
+	if m.mockReassign != nil {
+		return m.mockReassign(ctx, clientIDs, fromID, toID)
+	}
+	return 0, nil
+}
+
+func (m *mockUserRepo) CountAllClientsByCreator(ctx context.Context, creatorIDs []uint) (map[uint]int64, error) {
+	if m.mockAllClientCount != nil {
+		return m.mockAllClientCount(ctx, creatorIDs)
+	}
+	return map[uint]int64{}, nil
+}
+
+func (m *mockUserRepo) FindByIDs(ctx context.Context, ids []uint) ([]models.User, error) {
+	if m.mockFindByIDs != nil {
+		return m.mockFindByIDs(ctx, ids)
+	}
+	return []models.User{}, nil
 }
 
 func (m *mockUserRepo) List(ctx context.Context, query *repository.ListQuery) ([]models.User, int64, error) {
@@ -258,6 +299,88 @@ func TestUserHandler_Stats_IncludesHistoricalCount(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
 	assert.Equal(t, int64(10), payload.Total)
 	assert.Equal(t, int64(3), payload.Historical)
+}
+
+func TestUserHandler_Index_CountsOnlySellers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mockRepo := &mockUserRepo{}
+	var countedIDs []uint
+	mockRepo.mockList = func(context.Context, *repository.ListQuery) ([]models.User, int64, error) {
+		return []models.User{
+			{ID: 10, FullName: "Seller One", Role: models.RoleSeller},
+			{ID: 11, FullName: "Admin One", Role: models.RoleAdmin},
+			{ID: 12, FullName: "Client One", Role: models.RoleUser},
+		}, 3, nil
+	}
+	mockRepo.mockClientCount = func(_ context.Context, creatorIDs []uint) (map[uint]int64, error) {
+		countedIDs = creatorIDs
+		return map[uint]int64{10: 3}, nil
+	}
+
+	userService := services.NewUserService(mockRepo, nil, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("GET", "/users", nil)
+	handler.Index(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	// Only the seller row is counted: admins and clients own no portfolio.
+	assert.Equal(t, []uint{10}, countedIDs)
+
+	var payload struct {
+		Users []struct {
+			ID           uint   `json:"id"`
+			ClientsCount *int64 `json:"clients_count"`
+		} `json:"users"`
+	}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
+	require.Len(t, payload.Users, 3)
+	require.NotNil(t, payload.Users[0].ClientsCount)
+	assert.Equal(t, int64(3), *payload.Users[0].ClientsCount)
+	assert.Nil(t, payload.Users[1].ClientsCount)
+	assert.Nil(t, payload.Users[2].ClientsCount)
+}
+
+func TestUserHandler_Show_IncludesCreator(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	creatorID := uint(4)
+	mockRepo := &mockUserRepo{}
+	mockRepo.mockFindByID = func(_ context.Context, id uint) (*models.User, error) {
+		if id == creatorID {
+			return &models.User{ID: 4, FullName: "Cristofer Hernandez", Role: models.RoleSeller, Status: models.StatusActive}, nil
+		}
+		return &models.User{ID: 9, FullName: "Milton Perez", Role: models.RoleUser, CreatedBy: &creatorID}, nil
+	}
+	mockRepo.mockFindByIDs = func(_ context.Context, ids []uint) ([]models.User, error) {
+		return []models.User{{ID: 4, FullName: "Cristofer Hernandez", Role: models.RoleSeller, Status: models.StatusActive}}, nil
+	}
+
+	userService := services.NewUserService(mockRepo, nil, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("GET", "/users/9", nil)
+	c.Params = []gin.Param{{Key: "user_id", Value: "9"}}
+	handler.Show(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var payload struct {
+		User struct {
+			CreatorID   *uint  `json:"creator_id"`
+			CreatorName string `json:"creator_name"`
+			CreatorRole string `json:"creator_role"`
+		} `json:"user"`
+	}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
+	require.NotNil(t, payload.User.CreatorID)
+	assert.Equal(t, uint(4), *payload.User.CreatorID)
+	assert.Equal(t, "Cristofer Hernandez", payload.User.CreatorName)
+	assert.Equal(t, models.RoleSeller, payload.User.CreatorRole)
 }
 
 func TestUserHandler_Index_IncludesClientsCount(t *testing.T) {
@@ -472,4 +595,187 @@ func TestUploadProfilePicture(t *testing.T) {
 	handler.UploadProfilePicture(c)
 
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestUserHandler_Clients_ReturnsPortfolioAndSummary(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	creatorID := uint(1)
+	mockRepo := &mockUserRepo{}
+	mockRepo.mockFindByID = func(context.Context, uint) (*models.User, error) {
+		return &models.User{ID: 1, FullName: "Cristofer Hernandez", Role: models.RoleSeller, Status: models.StatusActive}, nil
+	}
+	mockRepo.mockListClients = func(context.Context, uint, string, int, int) ([]models.User, int64, error) {
+		return []models.User{
+			{ID: 10, FullName: "Milton Perez", Role: models.RoleUser, CreatedBy: &creatorID},
+			{ID: 11, FullName: "Ana Torres", Role: models.RoleUser, CreatedBy: &creatorID},
+		}, 2, nil
+	}
+	mockRepo.mockFindByIDs = func(context.Context, []uint) ([]models.User, error) {
+		return []models.User{{ID: 1, FullName: "Cristofer Hernandez", Role: models.RoleSeller}}, nil
+	}
+
+	userService := services.NewUserService(mockRepo, &contractRepoStub{}, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("GET", "/users/1/clients", nil)
+	c.Params = []gin.Param{{Key: "user_id", Value: "1"}}
+	handler.Clients(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var payload struct {
+		Clients []struct {
+			ID          uint   `json:"id"`
+			State       string `json:"state"`
+			CreatorName string `json:"creator_name"`
+		} `json:"clients"`
+		Summary struct {
+			Clients   int64 `json:"clients"`
+			Prospects int64 `json:"prospects"`
+		} `json:"summary"`
+		Seller struct {
+			FullName string `json:"full_name"`
+		} `json:"seller"`
+	}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
+	require.Len(t, payload.Clients, 2)
+	// The stub repo reports no contracts, so every client is a prospect.
+	assert.Equal(t, models.ClientStateProspect, payload.Clients[0].State)
+	assert.Equal(t, "Cristofer Hernandez", payload.Clients[0].CreatorName)
+	assert.Equal(t, int64(2), payload.Summary.Clients)
+	assert.Equal(t, int64(2), payload.Summary.Prospects)
+	assert.Equal(t, "Cristofer Hernandez", payload.Seller.FullName)
+}
+
+func TestUserHandler_Clients_RejectsNonSellers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mockRepo := &mockUserRepo{}
+	mockRepo.mockFindByID = func(context.Context, uint) (*models.User, error) {
+		return &models.User{ID: 9, Role: models.RoleUser}, nil
+	}
+
+	userService := services.NewUserService(mockRepo, &contractRepoStub{}, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("GET", "/users/9/clients", nil)
+	c.Params = []gin.Param{{Key: "user_id", Value: "9"}}
+	handler.Clients(c)
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestUserHandler_ReassignClients_MovesPortfolio(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mockRepo := &mockUserRepo{}
+	mockRepo.mockFindByID = func(_ context.Context, id uint) (*models.User, error) {
+		if id == 1 {
+			return &models.User{ID: 1, FullName: "Cristofer", Role: models.RoleSeller, Status: models.StatusActive}, nil
+		}
+		return &models.User{ID: 2, FullName: "Daniela", Role: models.RoleSeller, Status: models.StatusActive}, nil
+	}
+	mockRepo.mockOwnedClients = func(context.Context, uint, []uint) ([]models.User, error) {
+		return []models.User{{ID: 10, FullName: "Milton", Role: models.RoleUser}}, nil
+	}
+	var reassigned []uint
+	mockRepo.mockReassign = func(_ context.Context, ids []uint, _, _ uint) (int64, error) {
+		reassigned = ids
+		return int64(len(ids)), nil
+	}
+	mockRepo.mockAllClientCount = func(context.Context, []uint) (map[uint]int64, error) {
+		return map[uint]int64{1: 0}, nil
+	}
+
+	userService := services.NewUserService(mockRepo, &contractRepoStub{}, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("POST", "/users/1/clients/reassign",
+		strings.NewReader(`{"target_seller_id":2,"client_ids":[10],"reason":"cambio de zona"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Params = []gin.Param{{Key: "user_id", Value: "1"}}
+	handler.ReassignClients(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, []uint{10}, reassigned)
+	var payload struct {
+		Reassigned int64 `json:"reassigned"`
+		Remaining  int64 `json:"remaining"`
+	}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
+	assert.Equal(t, int64(1), payload.Reassigned)
+	assert.Equal(t, int64(0), payload.Remaining)
+}
+
+func TestUserHandler_ReassignClients_RejectsInactiveTarget(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mockRepo := &mockUserRepo{}
+	mockRepo.mockFindByID = func(_ context.Context, id uint) (*models.User, error) {
+		if id == 1 {
+			return &models.User{ID: 1, Role: models.RoleSeller, Status: models.StatusActive}, nil
+		}
+		return &models.User{ID: 2, Role: models.RoleSeller, Status: models.StatusInactive}, nil
+	}
+
+	userService := services.NewUserService(mockRepo, &contractRepoStub{}, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("POST", "/users/1/clients/reassign",
+		strings.NewReader(`{"target_seller_id":2,"client_ids":[10]}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Params = []gin.Param{{Key: "user_id", Value: "1"}}
+	handler.ReassignClients(c)
+
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+}
+
+func TestUserHandler_Create_RejectsSellerIDForNonAdmins(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mockRepo := &mockUserRepo{}
+	userService := services.NewUserService(mockRepo, nil, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("POST", "/users",
+		strings.NewReader(`{"email":"nuevo@example.com","FullName":"Nuevo Cliente","Role":"user","seller_id":7}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("userID", uint(5))
+	c.Set("userRole", models.RoleSeller)
+	handler.Create(c)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestUserHandler_Create_RejectsUnavailableSeller(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mockRepo := &mockUserRepo{}
+	mockRepo.mockFindByID = func(context.Context, uint) (*models.User, error) {
+		return &models.User{ID: 7, Role: models.RoleUser, Status: models.StatusActive}, nil
+	}
+	userService := services.NewUserService(mockRepo, nil, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("POST", "/users",
+		strings.NewReader(`{"email":"nuevo@example.com","FullName":"Nuevo Cliente","Role":"user","seller_id":7}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("userID", uint(5))
+	c.Set("userRole", models.RoleAdmin)
+	handler.Create(c)
+
+	// The target is not a seller, so the client must not be created.
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }

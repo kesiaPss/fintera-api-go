@@ -1070,6 +1070,12 @@ const docTemplate = `{
                         "description": "Filter by status",
                         "name": "status",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Admin only: restrict to one seller's contracts",
+                        "name": "seller_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -6331,7 +6337,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get a paginated list of users. Each user includes clients_count: the number of active clients (role=user) created by that user.",
+                "description": "Get a paginated list of users. Seller rows include clients_count: the number of active clients (role=user) that seller registered. Admin and client rows report null: only sellers own a client portfolio.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6592,7 +6598,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get a user by ID, including clients_count for the active clients they created.",
+                "description": "Get a user by ID, including clients_count for the seller's active clients (null for other roles) and the creator that registered the user.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6807,6 +6813,126 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{user_id}/clients": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Clients registered by one seller, each with its contract lines,\nreserved lot, derived state and creator. Admin only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Users"
+                ],
+                "summary": "List a seller's clients",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Seller user ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by client name, email or lot",
+                        "name": "search_term",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Items per page",
+                        "name": "per_page",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{user_id}/clients/reassign": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Moves the selected clients to another active seller. Contracts,\npayments and commissions keep their original seller. Admin only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Reassign a seller's clients",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Origin seller user ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reassignment",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ReassignClientsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -7679,6 +7805,10 @@ const docTemplate = `{
                 },
                 "rtn": {
                     "type": "string"
+                },
+                "seller_id": {
+                    "description": "SellerID registers the client in that seller's portfolio instead of the\ncaller's. Admin only: the seller clients page sends it on \"Nuevo cliente\".",
+                    "type": "integer"
                 }
             }
         },
@@ -7748,6 +7878,23 @@ const docTemplate = `{
             "properties": {
                 "amount": {
                     "type": "number"
+                }
+            }
+        },
+        "handlers.ReassignClientsRequest": {
+            "type": "object",
+            "properties": {
+                "client_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "target_seller_id": {
+                    "type": "integer"
                 }
             }
         },

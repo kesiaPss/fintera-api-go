@@ -19,6 +19,9 @@ type SellerRepository interface {
 	UpdateScore(ctx context.Context, id uint, score int, level string) error
 	SetScoreOverride(ctx context.Context, id uint, score int, level, reason string, actorID uint, at time.Time) error
 	ClearScoreOverride(ctx context.Context, id uint) error
+	// CountClientsByCreator returns how many clients each seller registered.
+	// The reassignment sheet shows it as the size of the target's book.
+	CountClientsByCreator(ctx context.Context, sellerIDs []uint) (map[uint]int64, error)
 }
 
 type sellerRepository struct {
@@ -113,4 +116,34 @@ func (r *sellerRepository) ClearScoreOverride(ctx context.Context, id uint) erro
 			"score_override_by":     nil,
 			"score_override_at":     nil,
 		}).Error
+}
+
+// CountClientsByCreator returns how many clients each seller registered.
+func (r *sellerRepository) CountClientsByCreator(ctx context.Context, sellerIDs []uint) (map[uint]int64, error) {
+	counts := make(map[uint]int64, len(sellerIDs))
+	if len(sellerIDs) == 0 {
+		return counts, nil
+	}
+	type row struct {
+		CreatedBy uint
+		Count     int64
+	}
+	var rows []row
+	if err := r.db.WithContext(ctx).
+		Model(&models.User{}).
+		Select("created_by, count(*) as count").
+		Where("discarded_at IS NULL").
+		Where("role = ?", models.RoleUser).
+		Where("historical_client = ?", false).
+		Where("created_by IN ?", sellerIDs).
+		Group("created_by").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range rows {
+		if item.CreatedBy != 0 {
+			counts[item.CreatedBy] = item.Count
+		}
+	}
+	return counts, nil
 }

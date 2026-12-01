@@ -346,6 +346,11 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 				admin.POST("/users/:user_id/restore", h.User.Restore)
 				admin.PATCH("/users/:user_id/score", h.Score.Override)
 
+				// Seller client portfolio: listing and reassignment are admin
+				// only. A seller uses /users?my_clients=1 for their own book.
+				admin.GET("/users/:user_id/clients", h.User.Clients)
+				admin.POST("/users/:user_id/clients/reassign", h.User.ReassignClients)
+
 				// Identity documents of a person. The upload is admin-only
 				// because it replaces the document; the listing is also open
 				// to a seller with a contract in scope, so it is registered in

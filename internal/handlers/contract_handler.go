@@ -57,6 +57,7 @@ func (h *ContractHandler) SendReminder(c *gin.Context) {
 // @Param per_page query int false "Items per page" default(20)
 // @Param search_term query string false "Search term"
 // @Param status query string false "Filter by status"
+// @Param seller_id query int false "Admin only: restrict to one seller's contracts"
 // @Success 200 {object} map[string]interface{}
 // @Security BearerAuth
 // @Router /contracts [get]
@@ -76,6 +77,15 @@ func (h *ContractHandler) Index(c *gin.Context) {
 	query.IsAdmin = middleware.IsAdmin(c)
 	if middleware.GetUserRole(c) == "seller" {
 		query.FilterBySeller = true
+	}
+	// Admins can scope the list to one seller's book (the portfolio page links
+	// here). Sellers keep their own implicit scope.
+	if query.IsAdmin {
+		if sellerID := c.Query("seller_id"); sellerID != "" {
+			if parsed, err := strconv.ParseUint(sellerID, 10, 32); err == nil {
+				query.SellerID = uint(parsed)
+			}
+		}
 	}
 
 	contracts, total, err := h.contractService.List(c.Request.Context(), query)
