@@ -348,6 +348,8 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 
 				// Seller client portfolio: listing and reassignment are admin
 				// only. A seller uses /users?my_clients=1 for their own book.
+				// /users/clients is the unfiltered book (all sellers).
+				admin.GET("/users/clients", h.User.AllClients)
 				admin.GET("/users/:user_id/clients", h.User.Clients)
 				admin.POST("/users/:user_id/clients/reassign", h.User.ReassignClients)
 

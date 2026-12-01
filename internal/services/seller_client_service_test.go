@@ -269,3 +269,37 @@ func TestReassignClientsRequiresTargetAndSelection(t *testing.T) {
 		t.Fatal("expected rejection without selected clients")
 	}
 }
+
+// The unfiltered view is the all-sellers book: no seller lookup happens, and the
+// per-row creator is what identifies each owner.
+func TestSellerClientsWithoutSellerListsEveryBook(t *testing.T) {
+	creatorA := uint(1)
+	creatorB := uint(2)
+	clients := []models.User{
+		{ID: 10, FullName: "  Milton Perez  ", Role: models.RoleUser, CreatedBy: &creatorA},
+		{ID: 11, FullName: "Ana Torres", Role: models.RoleUser, CreatedBy: &creatorB},
+	}
+	userRepo := &fakePortfolioUserRepo{
+		clients: clients,
+		target:  &models.User{ID: 2, FullName: "Daniela", Role: models.RoleSeller},
+	}
+	service := &UserService{repo: userRepo, contractRepo: &fakePortfolioContractRepo{}}
+
+	result, err := service.SellerClients(context.Background(), 0, "", 1, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SellerName != "" {
+		t.Fatalf("unfiltered view must not name a seller, got %q", result.SellerName)
+	}
+	if len(result.Clients) != 2 {
+		t.Fatalf("clients = %d", len(result.Clients))
+	}
+	// Names arrive trimmed so a stored trailing space cannot leak into the UI.
+	if result.Clients[0].FullName != "Milton Perez" {
+		t.Fatalf("client name = %q", result.Clients[0].FullName)
+	}
+	if result.Summary.Clients != 2 || result.Summary.Prospects != 2 {
+		t.Fatalf("summary = %+v", result.Summary)
+	}
+}

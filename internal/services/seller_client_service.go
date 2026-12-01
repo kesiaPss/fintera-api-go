@@ -25,7 +25,9 @@ type SellerClientsResult struct {
 }
 
 // SellerClients lists the clients a seller registered, with the contract lines,
-// the reserved lot and the derived state the portfolio page shows.
+// the reserved lot and the derived state the portfolio page shows. sellerID 0
+// lists every seller's clients: each row still reports its creator, which is what
+// identifies the owner in the unfiltered view.
 func (s *UserService) SellerClients(ctx context.Context, sellerID uint, search string, page, perPage int) (*SellerClientsResult, error) {
 	if page < 1 {
 		page = 1
@@ -37,12 +39,16 @@ func (s *UserService) SellerClients(ctx context.Context, sellerID uint, search s
 		perPage = sellerClientsMaxPerPage
 	}
 
-	seller, err := s.repo.FindByID(ctx, sellerID)
-	if err != nil {
-		return nil, fmt.Errorf("vendedor no encontrado")
-	}
-	if !seller.IsSeller() {
-		return nil, fmt.Errorf("el usuario no es vendedor")
+	var sellerName string
+	if sellerID > 0 {
+		seller, err := s.repo.FindByID(ctx, sellerID)
+		if err != nil {
+			return nil, fmt.Errorf("vendedor no encontrado")
+		}
+		if !seller.IsSeller() {
+			return nil, fmt.Errorf("el usuario no es vendedor")
+		}
+		sellerName = strings.TrimSpace(seller.FullName)
 	}
 
 	clients, total, err := s.repo.ListClientsByCreator(ctx, sellerID, search, 0, 0)
@@ -80,7 +86,7 @@ func (s *UserService) SellerClients(ctx context.Context, sellerID uint, search s
 		portfolio := byClient[client.ID]
 		row := models.PortfolioClient{
 			ID:         client.ID,
-			FullName:   client.FullName,
+			FullName:   strings.TrimSpace(client.FullName),
 			Email:      client.Email,
 			Phone:      client.Phone,
 			Identity:   client.Identity,
@@ -92,7 +98,7 @@ func (s *UserService) SellerClients(ctx context.Context, sellerID uint, search s
 			State:      models.ClientStateProspect,
 		}
 		if creator, ok := creators[client.ID]; ok && creator != nil {
-			row.CreatorName = creator.FullName
+			row.CreatorName = strings.TrimSpace(creator.FullName)
 			row.CreatorRole = creator.Role
 		}
 
@@ -140,7 +146,7 @@ func (s *UserService) SellerClients(ctx context.Context, sellerID uint, search s
 		Clients:    pageRows,
 		Total:      total,
 		Summary:    summary,
-		SellerName: seller.FullName,
+		SellerName: sellerName,
 	}, nil
 }
 

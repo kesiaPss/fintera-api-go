@@ -50,7 +50,7 @@ type ContractRepository interface {
 	FindReservationsAwaitingVoucher(ctx context.Context, olderThanHours int) ([]models.Contract, error)
 	MarkReservationReminderSent(ctx context.Context, id uint) error
 	MarkCommissionPaid(ctx context.Context, id uint, paidBy uint, amount float64) (float64, *uint, error)
-	GetStats(ctx context.Context) (*ContractStats, error)
+	GetStats(ctx context.Context, sellerID uint) (*ContractStats, error)
 	HasActiveContracts(ctx context.Context, userID uint) (bool, error)
 }
 
@@ -613,12 +613,28 @@ type ContractStats struct {
 	ReservationsWithoutContract int64   `json:"reservations_without_contract"`
 }
 
-func (r *contractRepository) GetStats(ctx context.Context) (*ContractStats, error) {
+// scopeSeller restricts a query over contracts to one seller's book, using the
+// same predicate as the list: contracts they created plus the assignments they
+// accepted. sellerID 0 leaves the query untouched.
+func scopeSeller(db *gorm.DB, sellerID uint) *gorm.DB {
+	if sellerID == 0 {
+		return db
+	}
+	return db.Where(
+		"(contracts.creator_id = ? OR (contracts.seller_id = ? AND contracts.assignment_status = ?))",
+		sellerID, sellerID, models.AssignmentStatusAccepted,
+	)
+}
+
+// GetStats aggregates the contract KPIs. sellerID scopes every contract-derived
+// number to one seller's book; the reservations-without-contract count stays
+// global because a lot that never produced a contract has no seller.
+func (r *contractRepository) GetStats(ctx context.Context, sellerID uint) (*ContractStats, error) {
 	stats := &ContractStats{}
 
 	// Execute a single query to get counts by status
-	rows, err := r.db.WithContext(ctx).
-		Model(&models.Contract{}).
+	rows, err := scopeSeller(r.db.WithContext(ctx).
+		Model(&models.Contract{}), sellerID).
 		Select("status, count(*) as count").
 		Group("status").
 		Rows()
@@ -653,20 +669,20 @@ func (r *contractRepository) GetStats(ctx context.Context) (*ContractStats, erro
 
 	// Active contracts (approved and not closed/cancelled). This mirrors the
 	// contracts.active flag maintained by the state machine.
-	if err := r.db.WithContext(ctx).
+	if err := scopeSeller(r.db.WithContext(ctx).
 		Model(&models.Contract{}).
-		Where("active = ?", true).
+		Where("active = ?", true), sellerID).
 		Count(&stats.Active).Error; err != nil {
 		return nil, err
 	}
 
 	// Outstanding balance of active contracts: pending and submitted
 	// installments that have not been collected yet.
-	if err := r.db.WithContext(ctx).
+	if err := scopeSeller(r.db.WithContext(ctx).
 		Model(&models.Payment{}).
 		Joins("JOIN contracts ON contracts.id = payments.contract_id").
 		Where("contracts.active = ?", true).
-		Where("payments.status IN ?", []string{models.PaymentStatusPending, models.PaymentStatusSubmitted}).
+		Where("payments.status IN ?", []string{models.PaymentStatusPending, models.PaymentStatusSubmitted}), sellerID).
 		Select("COALESCE(SUM(payments.amount), 0)").
 		Scan(&stats.PendingBalance).Error; err != nil {
 		return nil, err
@@ -677,12 +693,12 @@ func (r *contractRepository) GetStats(ctx context.Context) (*ContractStats, erro
 		Total float64
 		Count int64
 	}
-	if err := r.db.WithContext(ctx).
+	if err := scopeSeller(r.db.WithContext(ctx).
 		Model(&models.Payment{}).
 		Joins("JOIN contracts ON contracts.id = payments.contract_id").
 		Where("contracts.active = ?", true).
 		Where("payments.status = ?", models.PaymentStatusPending).
-		Where("payments.due_date < CURRENT_DATE").
+		Where("payments.due_date < CURRENT_DATE"), sellerID).
 		Select("COALESCE(SUM(payments.amount), 0) as total, COUNT(*) as count").
 		Scan(&overdue).Error; err != nil {
 		return nil, err
