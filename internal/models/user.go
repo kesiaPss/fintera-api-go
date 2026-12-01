@@ -199,6 +199,9 @@ type SellerSummary struct {
 	SalesCount int64   `json:"sales_count"`
 	Score      int     `json:"score"`
 	ScoreLevel string  `json:"score_level"`
+	// ClientsCount is the size of the seller's client portfolio. The client
+	// reassignment sheet uses it to describe the target seller.
+	ClientsCount int64 `json:"clients_count"`
 }
 
 // PublicSellerSummary is the customer-facing seller picker payload. It carries

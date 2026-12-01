@@ -61,6 +61,12 @@ func (s *UserService) FindByID(ctx context.Context, id uint) (*models.User, erro
 	return s.repo.FindByID(ctx, id)
 }
 
+// FindByIDs resolves a set of users in one query (used to stamp the registration
+// author onto user payloads).
+func (s *UserService) FindByIDs(ctx context.Context, ids []uint) ([]models.User, error) {
+	return s.repo.FindByIDs(ctx, ids)
+}
+
 func (s *UserService) FindByEmail(ctx context.Context, email string) (*models.User, error) {
 	return s.repo.FindByEmail(ctx, email)
 }

@@ -85,6 +85,25 @@ func (r *fakeSellerRepo) ListActive(_ context.Context, search string) ([]models.
 	return result, nil
 }
 
+// CountClientsByCreator mirrors the SQL grouping over the users the fake knows.
+func (r *fakeSellerRepo) CountClientsByCreator(_ context.Context, sellerIDs []uint) (map[uint]int64, error) {
+	wanted := make(map[uint]struct{}, len(sellerIDs))
+	for _, id := range sellerIDs {
+		wanted[id] = struct{}{}
+	}
+	counts := make(map[uint]int64)
+	for _, user := range r.byID {
+		if user.Role != models.RoleUser || user.HistoricalClient || user.CreatedBy == nil {
+			continue
+		}
+		if _, ok := wanted[*user.CreatedBy]; !ok {
+			continue
+		}
+		counts[*user.CreatedBy]++
+	}
+	return counts, nil
+}
+
 func (r *fakeSellerRepo) FindAllSellers(context.Context) ([]models.User, error) {
 	return r.all, nil
 }

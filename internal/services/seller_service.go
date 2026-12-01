@@ -56,6 +56,12 @@ func (s *SellerService) List(ctx context.Context, search string) ([]models.Selle
 	if err != nil {
 		return nil, err
 	}
+	// The client reassignment sheet describes each candidate target with the
+	// size of its book, so the picker answers without a second round-trip.
+	clientCounts, err := s.repo.CountClientsByCreator(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 
 	summaries := make([]models.SellerSummary, 0, len(sellers))
 	for _, seller := range sellers {
@@ -64,12 +70,13 @@ func (s *SellerService) List(ctx context.Context, search string) ([]models.Selle
 			level = models.ScoreLevelFor(seller.Score)
 		}
 		summaries = append(summaries, models.SellerSummary{
-			ID:         seller.ID,
-			FullName:   seller.FullName,
-			Address:    seller.Address,
-			SalesCount: sales[seller.ID],
-			Score:      seller.Score,
-			ScoreLevel: level,
+			ID:           seller.ID,
+			FullName:     seller.FullName,
+			Address:      seller.Address,
+			SalesCount:   sales[seller.ID],
+			Score:        seller.Score,
+			ScoreLevel:   level,
+			ClientsCount: clientCounts[seller.ID],
 		})
 	}
 	return summaries, nil

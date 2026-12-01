@@ -163,6 +163,22 @@ func (m *mockContractRepo) HasActiveContracts(ctx context.Context, userID uint) 
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *mockContractRepo) PortfolioContractsByApplicants(ctx context.Context, userIDs []uint) ([]models.PortfolioContractRow, error) {
+	args := m.Called(ctx, userIDs)
+	if rows := args.Get(0); rows != nil {
+		return rows.([]models.PortfolioContractRow), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *mockContractRepo) ClientIDsWithOverdueInstallments(ctx context.Context, userIDs []uint) (map[uint]bool, error) {
+	args := m.Called(ctx, userIDs)
+	if found := args.Get(0); found != nil {
+		return found.(map[uint]bool), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 type mockUserRepoForContract struct {
 	mock.Mock
 }
@@ -258,6 +274,22 @@ func (m *mockUserRepoForContract) CountByRole(ctx context.Context) (map[string]i
 
 func (m *mockUserRepoForContract) CountActiveClientsByCreator(ctx context.Context, creatorIDs []uint) (map[uint]int64, error) {
 	return map[uint]int64{}, nil
+}
+
+func (m *mockUserRepoForContract) CountAllClientsByCreator(ctx context.Context, creatorIDs []uint) (map[uint]int64, error) {
+	return map[uint]int64{}, nil
+}
+
+func (m *mockUserRepoForContract) ListClientsByCreator(ctx context.Context, creatorID uint, search string, page, perPage int) ([]models.User, int64, error) {
+	return nil, 0, nil
+}
+
+func (m *mockUserRepoForContract) FindClientsOwnedBy(ctx context.Context, ownerID uint, clientIDs []uint) ([]models.User, error) {
+	return nil, nil
+}
+
+func (m *mockUserRepoForContract) ReassignClients(ctx context.Context, clientIDs []uint, fromID, toID uint) (int64, error) {
+	return 0, nil
 }
 
 func (m *mockUserRepoForContract) FindAll(ctx context.Context) ([]models.User, error) {

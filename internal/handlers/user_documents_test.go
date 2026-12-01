@@ -69,6 +69,14 @@ func (m *mockDocContractRepo) FindByUser(context.Context, uint) ([]models.Contra
 	return nil, nil
 }
 
+func (m *mockDocContractRepo) PortfolioContractsByApplicants(context.Context, []uint) ([]models.PortfolioContractRow, error) {
+	return nil, nil
+}
+
+func (m *mockDocContractRepo) ClientIDsWithOverdueInstallments(context.Context, []uint) (map[uint]bool, error) {
+	return nil, nil
+}
+
 func (m *mockDocContractRepo) Create(context.Context, *models.Contract) error { return nil }
 
 func (m *mockDocContractRepo) CreateWithIdentityDocuments(context.Context, *models.Contract, []models.ContractIdentityDocument) error {

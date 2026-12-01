@@ -448,3 +448,85 @@ func TestLotRepository_ReserveIfAvailable(t *testing.T) {
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
+
+func TestContractRepository_PortfolioContractsByApplicants(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	// Cancelled and rejected contracts must not appear: they neither hold a lot
+	// nor count as a contract in the portfolio subtotal.
+	mock.ExpectQuery(`SELECT contracts\.id AS contract_id, contracts\.applicant_user_id, lots\.name AS lot_name, projects\.name AS project_name, contracts\.status, contracts\.created_at FROM "contracts" JOIN lots ON lots\.id = contracts\.lot_id JOIN projects ON projects\.id = lots\.project_id WHERE contracts\.applicant_user_id IN \(\$1,\$2\) AND contracts\.status IN \(\$3,\$4,\$5,\$6,\$7\) ORDER BY contracts\.created_at ASC`).
+		WithArgs(uint(10), uint(11),
+			models.ContractStatusPending,
+			models.ContractStatusSubmitted,
+			models.ContractStatusApproved,
+			models.ContractStatusSigned,
+			models.ContractStatusClosed,
+		).
+		WillReturnRows(sqlmock.NewRows([]string{"contract_id", "applicant_user_id", "lot_name", "project_name", "status", "created_at"}).
+			AddRow(16, 10, "Lote 011", "Mar de Plata", models.ContractStatusApproved, time.Now()).
+			AddRow(30, 11, "Lote 007", "Costamar", models.ContractStatusPending, time.Now()))
+
+	rows, err := repo.PortfolioContractsByApplicants(context.Background(), []uint{10, 11})
+
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, uint(16), rows[0].ContractID)
+	assert.Equal(t, "Mar de Plata", rows[0].ProjectName)
+	assert.Equal(t, models.ContractStatusPending, rows[1].Status)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_PortfolioContractsByApplicantsEmptyInput(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	rows, err := repo.PortfolioContractsByApplicants(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_ClientIDsWithOverdueInstallments(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	mock.ExpectQuery(`SELECT DISTINCT contracts\.applicant_user_id FROM "payments" JOIN contracts ON contracts\.id = payments\.contract_id WHERE contracts\.applicant_user_id IN \(\$1,\$2\) AND contracts\.status IN \(\$3,\$4\) AND \(payments\.status = \$5 AND payments\.due_date < CURRENT_DATE\)`).
+		WithArgs(uint(10), uint(11), models.ContractStatusApproved, models.ContractStatusSigned, models.PaymentStatusPending).
+		WillReturnRows(sqlmock.NewRows([]string{"applicant_user_id"}).AddRow(11))
+
+	overdue, err := repo.ClientIDsWithOverdueInstallments(context.Background(), []uint{10, 11})
+
+	require.NoError(t, err)
+	assert.True(t, overdue[11])
+	assert.False(t, overdue[10])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_ListAdminSellerScope(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	// An admin filtering by seller sees the same set the seller sees: contracts
+	// they created plus the accepted assignments.
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "contracts" WHERE \(contracts\.creator_id = \$1 OR \(contracts\.seller_id = \$2 AND contracts\.assignment_status = \$3\)\)`).
+		WithArgs(uint(4), uint(4), models.AssignmentStatusAccepted).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery(`FROM "contracts" WHERE \(contracts\.creator_id = \$1 OR \(contracts\.seller_id = \$2 AND contracts\.assignment_status = \$3\)\) ORDER BY contracts\.created_at DESC LIMIT \$4`).
+		WithArgs(uint(4), uint(4), models.AssignmentStatusAccepted, 20).
+		// The association preloads are skipped when no row matches, which keeps
+		// this test about the scope predicate only.
+		WillReturnRows(sqlmock.NewRows([]string{"id", "seller_id", "status"}))
+
+	query := &ContractQuery{ListQuery: &ListQuery{Page: 1, PerPage: 20, Filters: map[string]string{}}}
+	query.IsAdmin = true
+	query.SellerID = 4
+
+	contracts, total, err := repo.List(context.Background(), query)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	assert.Empty(t, contracts)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

@@ -150,6 +150,14 @@ func (s *contractRepoStub) HasActiveContracts(context.Context, uint) (bool, erro
 	return false, s.err
 }
 
+func (s *contractRepoStub) PortfolioContractsByApplicants(context.Context, []uint) ([]models.PortfolioContractRow, error) {
+	return nil, s.err
+}
+
+func (s *contractRepoStub) ClientIDsWithOverdueInstallments(context.Context, []uint) (map[uint]bool, error) {
+	return nil, s.err
+}
+
 type paymentStatusUpdate struct {
 	contractID   uint
 	fromStatuses []string
@@ -350,6 +358,22 @@ func (s *userRepoStub) CountByRole(context.Context) (map[string]int64, error) {
 
 func (s *userRepoStub) CountActiveClientsByCreator(context.Context, []uint) (map[uint]int64, error) {
 	return map[uint]int64{}, s.err
+}
+
+func (s *userRepoStub) CountAllClientsByCreator(context.Context, []uint) (map[uint]int64, error) {
+	return map[uint]int64{}, s.err
+}
+
+func (s *userRepoStub) ListClientsByCreator(context.Context, uint, string, int, int) ([]models.User, int64, error) {
+	return nil, 0, s.err
+}
+
+func (s *userRepoStub) FindClientsOwnedBy(context.Context, uint, []uint) ([]models.User, error) {
+	return nil, s.err
+}
+
+func (s *userRepoStub) ReassignClients(context.Context, []uint, uint, uint) (int64, error) {
+	return 0, s.err
 }
 
 func (s *userRepoStub) List(context.Context, *repository.ListQuery) ([]models.User, int64, error) {

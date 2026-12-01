@@ -54,6 +54,11 @@ type userResponse struct {
 	models.UserResponse
 	ClientsCount *int64               `json:"clients_count"`
 	ScoreMetrics *models.ScoreMetrics `json:"score_metrics,omitempty"`
+	// Creator resolves users.created_by so the user detail drawer can show who
+	// registered a client and link to that seller's portfolio.
+	CreatorID   *uint  `json:"creator_id,omitempty"`
+	CreatorName string `json:"creator_name,omitempty"`
+	CreatorRole string `json:"creator_role,omitempty"`
 }
 
 func newUserResponse(user *models.User, clientsCount *int64, scoreMetrics *models.ScoreMetrics) userResponse {
@@ -62,6 +67,55 @@ func newUserResponse(user *models.User, clientsCount *int64, scoreMetrics *model
 		ClientsCount: clientsCount,
 		ScoreMetrics: scoreMetrics,
 	}
+}
+
+// withCreator stamps the registration author onto the payload. A client created
+// by an admin still reports the admin, so the audit column stays truthful.
+func (r *userResponse) withCreator(creator *models.User) {
+	if creator == nil {
+		return
+	}
+	id := creator.ID
+	r.CreatorID = &id
+	r.CreatorName = creator.FullName
+	r.CreatorRole = creator.Role
+}
+
+// creatorsOf resolves users.created_by for a set of rows in one query.
+func (h *UserHandler) creatorsOf(ctx context.Context, users []models.User) map[uint]*models.User {
+	ids := make([]uint, 0, len(users))
+	seen := make(map[uint]struct{}, len(users))
+	for i := range users {
+		id := users[i].CreatedBy
+		if id == nil || *id == 0 {
+			continue
+		}
+		if _, ok := seen[*id]; ok {
+			continue
+		}
+		seen[*id] = struct{}{}
+		ids = append(ids, *id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	creators, err := h.userService.FindByIDs(ctx, ids)
+	if err != nil {
+		logger.Warn("failed to resolve user creators", "error", err)
+		return nil
+	}
+	byID := make(map[uint]*models.User, len(creators))
+	for i := range creators {
+		byID[creators[i].ID] = &creators[i]
+	}
+	return byID
+}
+
+func creatorFor(creators map[uint]*models.User, user *models.User) *models.User {
+	if creators == nil || user.CreatedBy == nil {
+		return nil
+	}
+	return creators[*user.CreatedBy]
 }
 
 // scoreMetrics returns the accepted/expired breakdown for the seller rows in
@@ -97,10 +151,17 @@ func scoreMetricsFor(metrics map[uint]models.ScoreMetrics, user *models.User) *m
 
 // clientsCounts returns nil when the count could not be computed so the API
 // sends clients_count: null (the UI renders "—") instead of inventing a zero.
+// Only sellers own a client portfolio: admins and clients always receive null, so
+// the users list renders "—" for them.
 func (h *UserHandler) clientsCounts(ctx context.Context, users []models.User) map[uint]int64 {
 	ids := make([]uint, 0, len(users))
-	for _, user := range users {
-		ids = append(ids, user.ID)
+	for i := range users {
+		if users[i].IsSeller() {
+			ids = append(ids, users[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	counts, err := h.userService.CountActiveClientsByCreator(ctx, ids)
 	if err != nil {
@@ -110,11 +171,15 @@ func (h *UserHandler) clientsCounts(ctx context.Context, users []models.User) ma
 	return counts
 }
 
-func clientCountFor(counts map[uint]int64, userID uint) *int64 {
-	if counts == nil {
+// clientCountFor exposes a count only for sellers: they are the only role that
+// owns a client portfolio. A seller without clients reports 0 (the repository
+// omits empty groups), while admins and clients report null so the UI renders
+// "—" instead of a misleading zero.
+func clientCountFor(counts map[uint]int64, user *models.User) *int64 {
+	if !user.IsSeller() || counts == nil {
 		return nil
 	}
-	count := counts[userID]
+	count := counts[user.ID]
 	return &count
 }
 
@@ -150,7 +215,7 @@ func (h *UserHandler) Stats(c *gin.Context) {
 }
 
 // @Summary List Users
-// @Description Get a paginated list of users. Each user includes clients_count: the number of active clients (role=user) created by that user.
+// @Description Get a paginated list of users. Seller rows include clients_count: the number of active clients (role=user) that seller registered. Admin and client rows report null: only sellers own a client portfolio.
 // @Tags Users
 // @Accept json
 // @Produce json
@@ -208,13 +273,16 @@ func (h *UserHandler) Index(c *gin.Context) {
 
 	counts := h.clientsCounts(c.Request.Context(), users)
 	metrics := h.scoreMetrics(c.Request.Context(), users)
+	creators := h.creatorsOf(c.Request.Context(), users)
 	responses := make([]userResponse, 0, len(users))
 	for index := range users {
-		responses = append(responses, newUserResponse(
+		response := newUserResponse(
 			&users[index],
-			clientCountFor(counts, users[index].ID),
+			clientCountFor(counts, &users[index]),
 			scoreMetricsFor(metrics, &users[index]),
-		))
+		)
+		response.withCreator(creatorFor(creators, &users[index]))
+		responses = append(responses, response)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -229,7 +297,7 @@ func (h *UserHandler) Index(c *gin.Context) {
 }
 
 // @Summary Get User
-// @Description Get a user by ID, including clients_count for the active clients they created.
+// @Description Get a user by ID, including clients_count for the seller's active clients (null for other roles) and the creator that registered the user.
 // @Tags Users
 // @Accept json
 // @Produce json
@@ -247,7 +315,100 @@ func (h *UserHandler) Show(c *gin.Context) {
 	}
 	counts := h.clientsCounts(c.Request.Context(), []models.User{*user})
 	metrics := h.scoreMetrics(c.Request.Context(), []models.User{*user})
-	c.JSON(http.StatusOK, gin.H{"user": newUserResponse(user, clientCountFor(counts, user.ID), scoreMetricsFor(metrics, user))})
+	response := newUserResponse(user, clientCountFor(counts, user), scoreMetricsFor(metrics, user))
+	if user.CreatedBy != nil {
+		if creators, err := h.userService.FindByIDs(c.Request.Context(), []uint{*user.CreatedBy}); err == nil && len(creators) > 0 {
+			response.withCreator(&creators[0])
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"user": response})
+}
+
+// @Summary List a seller's clients
+// @Description Clients registered by one seller, each with its contract lines,
+// @Description reserved lot, derived state and creator. Admin only.
+// @Tags Users
+// @Produce json
+// @Param user_id path int true "Seller user ID"
+// @Param search_term query string false "Search by client name, email or lot"
+// @Param page query int false "Page number" default(1)
+// @Param per_page query int false "Items per page" default(50)
+// @Success 200 {object} map[string]interface{}
+// @Failure 404 {object} map[string]string
+// @Security BearerAuth
+// @Router /users/{user_id}/clients [get]
+func (h *UserHandler) Clients(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("user_id"), 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID de usuario inválido"})
+		return
+	}
+	query := ParseListQuery(c)
+	result, err := h.userService.SellerClients(c.Request.Context(), uint(id), query.Search, query.Page, query.PerPage)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"clients": result.Clients,
+		"summary": result.Summary,
+		"seller":  gin.H{"id": id, "full_name": result.SellerName},
+		"pagination": gin.H{
+			"page":        query.Page,
+			"per_page":    query.PerPage,
+			"total":       result.Total,
+			"total_pages": (result.Total + int64(query.PerPage) - 1) / int64(query.PerPage),
+		},
+	})
+}
+
+// ReassignClientsRequest is the portfolio move payload.
+type ReassignClientsRequest struct {
+	TargetSellerID uint   `json:"target_seller_id"`
+	ClientIDs      []uint `json:"client_ids"`
+	Reason         string `json:"reason"`
+}
+
+// @Summary Reassign a seller's clients
+// @Description Moves the selected clients to another active seller. Contracts,
+// @Description payments and commissions keep their original seller. Admin only.
+// @Tags Users
+// @Accept json
+// @Produce json
+// @Param user_id path int true "Origin seller user ID"
+// @Param request body ReassignClientsRequest true "Reassignment"
+// @Success 200 {object} map[string]interface{}
+// @Failure 422 {object} map[string]string
+// @Security BearerAuth
+// @Router /users/{user_id}/clients/reassign [post]
+func (h *UserHandler) ReassignClients(c *gin.Context) {
+	originID, err := strconv.ParseUint(c.Param("user_id"), 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID de usuario inválido"})
+		return
+	}
+	var input ReassignClientsRequest
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": createUserValidationMessage(err)})
+		return
+	}
+	moved, remaining, err := h.userService.ReassignClients(
+		c.Request.Context(),
+		uint(originID),
+		input.TargetSellerID,
+		input.ClientIDs,
+		middleware.GetUserID(c),
+		input.Reason,
+	)
+	if err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"reassigned": moved,
+		"remaining":  remaining,
+		"message":    "Clientes reasignados",
+	})
 }
 
 type CreateUserRequest struct {
@@ -260,6 +421,9 @@ type CreateUserRequest struct {
 	Identity       string `json:"identity"`
 	RTN            string `json:"rtn"`
 	Address        string `json:"address"`
+	// SellerID registers the client in that seller's portfolio instead of the
+	// caller's. Admin only: the seller clients page sends it on "Nuevo cliente".
+	SellerID uint `json:"seller_id"`
 }
 
 // @Summary Create User
@@ -333,6 +497,21 @@ func (h *UserHandler) Create(c *gin.Context) {
 	}
 
 	creatorID := middleware.GetUserID(c)
+	ownerID := creatorID
+	// An admin registering a client on behalf of a seller puts it in that
+	// seller's portfolio, because only sellers own clients.
+	if req.SellerID > 0 {
+		if creatorRole != "admin" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Solo un administrador puede asignar el vendedor de un cliente"})
+			return
+		}
+		seller, err := h.userService.FindByID(c.Request.Context(), req.SellerID)
+		if err != nil || !seller.IsSeller() || !seller.IsActive() {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El vendedor indicado no está disponible"})
+			return
+		}
+		ownerID = seller.ID
+	}
 	user := &models.User{
 		Email:     req.Email,
 		FullName:  req.FullName,
@@ -340,7 +519,7 @@ func (h *UserHandler) Create(c *gin.Context) {
 		Role:      req.Role,
 		Identity:  req.Identity,
 		RTN:       req.RTN,
-		CreatedBy: &creatorID,
+		CreatedBy: &ownerID,
 	}
 	if req.Address != "" {
 		user.Address = &req.Address

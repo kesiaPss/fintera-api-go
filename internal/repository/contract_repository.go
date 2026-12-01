@@ -20,6 +20,13 @@ type ContractRepository interface {
 	FindByGUIDWithDetailsForUpdate(ctx context.Context, guid string) (*models.Contract, error)
 	FindByLot(ctx context.Context, lotID uint) ([]models.Contract, error)
 	FindByUser(ctx context.Context, userID uint) ([]models.Contract, error)
+	// PortfolioContractsByApplicants returns the contract lines of a seller's
+	// clients in one query: approved/signed/closed contracts plus the pending or
+	// submitted reservation that holds a lot.
+	PortfolioContractsByApplicants(ctx context.Context, userIDs []uint) ([]models.PortfolioContractRow, error)
+	// ClientIDsWithOverdueInstallments marks the clients whose approved contract
+	// has an installment past due. The portfolio renders those rows as Mora.
+	ClientIDsWithOverdueInstallments(ctx context.Context, userIDs []uint) (map[uint]bool, error)
 	Create(ctx context.Context, contract *models.Contract) error
 	// CreateWithIdentityDocuments persists the contract and its identity
 	// document links in a single transaction, so a contract never exists
@@ -59,6 +66,10 @@ type ContractQuery struct {
 	// not only where the user created the contract. Sellers use it for their
 	// commission report.
 	FilterBySeller bool
+	// SellerID restricts an admin listing to one seller's book: contracts they
+	// created plus the ones assigned to them and accepted. The portfolio page
+	// links "Ver contratos del vendedor" here.
+	SellerID uint
 }
 
 type contractRepository struct {
@@ -171,6 +182,58 @@ func (r *contractRepository) FindByUser(ctx context.Context, userID uint) ([]mod
 	return contracts, err
 }
 
+// PortfolioContractsByApplicants reads every contract line a portfolio page needs
+// in one query. Cancelled, rejected and deleted contracts are excluded: a
+// cancelled contract must not hold a client at Reservation, and a rejected one
+// never reserved its lot.
+func (r *contractRepository) PortfolioContractsByApplicants(ctx context.Context, userIDs []uint) ([]models.PortfolioContractRow, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	var rows []models.PortfolioContractRow
+	err := r.db.WithContext(ctx).
+		Model(&models.Contract{}).
+		Select("contracts.id AS contract_id, contracts.applicant_user_id, lots.name AS lot_name, projects.name AS project_name, contracts.status, contracts.created_at").
+		Joins("JOIN lots ON lots.id = contracts.lot_id").
+		Joins("JOIN projects ON projects.id = lots.project_id").
+		Where("contracts.applicant_user_id IN ?", userIDs).
+		Where("contracts.status IN ?", []string{
+			models.ContractStatusPending,
+			models.ContractStatusSubmitted,
+			models.ContractStatusApproved,
+			models.ContractStatusSigned,
+			models.ContractStatusClosed,
+		}).
+		Order("contracts.created_at ASC").
+		Scan(&rows).Error
+	return rows, err
+}
+
+// ClientIDsWithOverdueInstallments reports which clients have at least one
+// overdue installment on an approved contract.
+func (r *contractRepository) ClientIDsWithOverdueInstallments(ctx context.Context, userIDs []uint) (map[uint]bool, error) {
+	overdue := make(map[uint]bool)
+	if len(userIDs) == 0 {
+		return overdue, nil
+	}
+	var ids []uint
+	err := r.db.WithContext(ctx).
+		Model(&models.Payment{}).
+		Distinct("contracts.applicant_user_id").
+		Joins("JOIN contracts ON contracts.id = payments.contract_id").
+		Where("contracts.applicant_user_id IN ?", userIDs).
+		Where("contracts.status IN ?", []string{models.ContractStatusApproved, models.ContractStatusSigned}).
+		Where("payments.status = ? AND payments.due_date < CURRENT_DATE", models.PaymentStatusPending).
+		Pluck("contracts.applicant_user_id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		overdue[id] = true
+	}
+	return overdue, nil
+}
+
 func (r *contractRepository) Create(ctx context.Context, contract *models.Contract) error {
 	return r.db.WithContext(ctx).Create(contract).Error
 }
@@ -239,6 +302,13 @@ func (r *contractRepository) List(ctx context.Context, query *ContractQuery) ([]
 	var total int64
 
 	db := r.db.WithContext(ctx).Model(&models.Contract{})
+
+	// Admin listing of one seller's book. It mirrors the seller's own scope so
+	// the admin lands on the same set the seller sees.
+	if query.IsAdmin && query.SellerID > 0 {
+		db = db.Where("(contracts.creator_id = ? OR (contracts.seller_id = ? AND contracts.assignment_status = ?))",
+			query.SellerID, query.SellerID, models.AssignmentStatusAccepted)
+	}
 
 	// Filter by creator if not admin. Seller-scoped reports also include the
 	// contracts where the user is the assigned seller.

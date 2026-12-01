@@ -11,6 +11,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
@@ -279,4 +280,53 @@ func TestUserRepositoryTwoClientsWithoutRTNCanBeEdited(t *testing.T) {
 			t.Fatalf("user %d: expected NULL rtn, got %q", index, stored.RTN)
 		}
 	}
+}
+
+func TestUserRepository_ListClientsByCreator_SearchesClientAndLot(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewUserRepository(db)
+
+	creator := uint(10)
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "users" WHERE discarded_at IS NULL AND role = \$1 AND historical_client = \$2 AND created_by = \$3 AND \(full_name ILIKE \$4 OR email ILIKE \$5 OR EXISTS`).
+		WithArgs("user", false, creator, "%lote 011%", "%lote 011%", "%lote 011%", "%lote 011%").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery(`SELECT \* FROM "users" WHERE discarded_at IS NULL AND role = \$1 AND historical_client = \$2 AND created_by = \$3 AND \(full_name ILIKE \$4 OR email ILIKE \$5 OR EXISTS .+ ORDER BY users\.created_at DESC LIMIT \$8`).
+		WithArgs("user", false, creator, "%lote 011%", "%lote 011%", "%lote 011%", "%lote 011%", 20).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "full_name", "created_by"}).AddRow(21, "Milton Perez", creator))
+
+	clients, total, err := repo.ListClientsByCreator(context.Background(), creator, "lote 011", 1, 20)
+
+	assert.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, clients, 1)
+	assert.Equal(t, "Milton Perez", clients[0].FullName)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUserRepository_ReassignClientsOnlyMovesOwnedRows(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewUserRepository(db)
+
+	// The owner predicate stays in the WHERE clause, so a client that moved
+	// concurrently is not overwritten by a second reassignment.
+	mock.ExpectExec(`UPDATE "users" SET "created_by"=\$1,"updated_at"=\$2 WHERE discarded_at IS NULL AND role = \$3 AND created_by = \$4 AND id IN \(\$5,\$6\)`).
+		WithArgs(uint(2), sqlmock.AnyArg(), "user", uint(1), uint(10), uint(11)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	moved, err := repo.ReassignClients(context.Background(), []uint{10, 11}, 1, 2)
+
+	assert.NoError(t, err)
+	assert.Equal(t, int64(1), moved)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUserRepository_ReassignClientsEmptySelection(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewUserRepository(db)
+
+	moved, err := repo.ReassignClients(context.Background(), nil, 1, 2)
+
+	assert.NoError(t, err)
+	assert.Zero(t, moved)
+	assert.NoError(t, mock.ExpectationsWereMet())
 }
