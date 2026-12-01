@@ -222,6 +222,8 @@ Singleton row (`CHECK (id = 1)`) holding the global application branding:
 under `STORAGE_PATH`, served publicly at `/uploads/branding/...`). Read by
 anyone via `GET /api/v1/branding`; changed only by admins. Logo files live on
 the `STORAGE_PATH` volume, which must be persistent in production.
+Transactional emails render `app_name` in their header, footer and welcome
+message, falling back to `Fintera` when the row is missing or empty.
 
 ### `general_settings`
 

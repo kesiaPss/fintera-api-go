@@ -45,6 +45,9 @@ type Services struct {
 func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *storage.LocalStorage, cfg *config.Config, db *gorm.DB) *Services {
 	notificationSvc := NewNotificationService(repos.Notification, repos.User)
 	emailSvc := NewEmailService(cfg)
+	// Emails render the admin-configured application name; without this the
+	// service falls back to models.DefaultAppName.
+	emailSvc.SetBrandingRepository(repos.Branding)
 	auditSvc := NewAuditService(db) // Create AuditService instance
 
 	// Create ImageService
