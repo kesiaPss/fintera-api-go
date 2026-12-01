@@ -21,6 +21,20 @@ Relevant files:
 | `PORTAL_URL` | Customer portal origin used in email deep links. |
 | `APP_URL` | Admin app origin used in internal email links. |
 
+## Branding del nombre
+
+El nombre visible en los correos transaccionales (header, footer, saludo de
+bienvenida y asunto de bienvenida) sale de `branding_settings.app_name`, el
+mismo valor que devuelve `GET /api/v1/branding` y que el administrador cambia en
+Settings.
+
+- Se lee en cada envío: un cambio de nombre aplica al siguiente correo, sin
+  reiniciar la API.
+- Fallback: si la fila no existe, falla la lectura o el nombre está vacío, se
+  usa `Fintera`.
+- El logo subido no se incluye en los correos; el header es texto con el nombre.
+- El remitente (`FROM_EMAIL`) no cambia: solo cambia el contenido del mensaje.
+
 ## Local development (test inbox)
 
 1. Create a Resend account and an API key at <https://resend.com/api-keys>.

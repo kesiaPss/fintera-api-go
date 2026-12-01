@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"strings"
@@ -12,14 +13,22 @@ import (
 	"github.com/sjperalta/fintera-api/internal/config"
 	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/sjperalta/fintera-api/pkg/logger"
+	"gorm.io/gorm"
 )
 
 //go:embed templates/email/*.html
 var emailTemplates embed.FS
 
+// BrandingProvider is the read-only branding lookup the email service needs.
+// The full branding repository satisfies it; tests can provide a small stub.
+type BrandingProvider interface {
+	Get(ctx context.Context) (*models.Branding, error)
+}
+
 type EmailService struct {
 	config       *config.Config
 	resendClient *resend.Client
+	brandingRepo BrandingProvider
 }
 
 func NewEmailService(cfg *config.Config) *EmailService {
@@ -28,6 +37,34 @@ func NewEmailService(cfg *config.Config) *EmailService {
 		config:       cfg,
 		resendClient: client,
 	}
+}
+
+// SetBrandingRepository wires the source used to render the application name in
+// outgoing emails. It is optional: without it, emails use models.DefaultAppName.
+func (s *EmailService) SetBrandingRepository(repo BrandingProvider) {
+	s.brandingRepo = repo
+}
+
+// brandName returns the application name configured in branding settings, with
+// models.DefaultAppName as the fallback. Branding must never block an email, so
+// read errors only produce a warning and the default name is used.
+func (s *EmailService) brandName(ctx context.Context) string {
+	if s.brandingRepo == nil {
+		return models.DefaultAppName
+	}
+
+	branding, err := s.brandingRepo.Get(ctx)
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.Warn("failed to load branding for email", "error", err)
+		}
+		return models.DefaultAppName
+	}
+
+	if name := strings.TrimSpace(branding.AppName); name != "" {
+		return name
+	}
+	return models.DefaultAppName
 }
 
 // Helper function to safely get string from pointer
@@ -143,7 +180,7 @@ func (s *EmailService) SendRecoveryCode(ctx context.Context, user *models.User, 
 		AppURL:  s.config.AppURL,
 	}
 
-	body, err := s.renderTemplate("reset_code.html", data)
+	body, err := s.renderTemplate(ctx, "reset_code.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render reset_code template: %v", err))
 		return err
@@ -183,16 +220,17 @@ func (s *EmailService) SendAccountCreated(ctx context.Context, user *models.User
 		ShowPassword: tempPassword != "",
 	}
 
-	body, err := s.renderTemplate("account_created.html", data)
+	body, err := s.renderTemplate(ctx, "account_created.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render account_created template: %v", err))
 		return err
 	}
 
+	subject := welcomeEmailSubject(s.brandName(ctx))
 	params := &resend.SendEmailRequest{
 		From:    s.config.FromEmail,
 		To:      []string{user.Email},
-		Subject: "¡Bienvenido a Fintera!",
+		Subject: subject,
 		Html:    body,
 	}
 	err = s.sendEmail(params)
@@ -201,7 +239,7 @@ func (s *EmailService) SendAccountCreated(ctx context.Context, user *models.User
 		return err
 	}
 
-	logger.Info(fmt.Sprintf("📧 [Email Sent] To: %s | Subject: ¡Bienvenido a Fintera!", logger.MaskEmail(user.Email)))
+	logger.Info(fmt.Sprintf("📧 [Email Sent] To: %s | Subject: %s", logger.MaskEmail(user.Email), subject))
 	return nil
 }
 
@@ -250,7 +288,7 @@ func (s *EmailService) SendContractSubmitted(ctx context.Context, contract *mode
 		PortalURL:     strings.TrimRight(s.config.PortalURL, "/") + "/reserva/" + contract.GUID + "/seguimiento",
 	}
 
-	body, err := s.renderTemplate("contract_submitted.html", data)
+	body, err := s.renderTemplate(ctx, "contract_submitted.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render contract_submitted template: %v", err))
 		return err
@@ -301,7 +339,7 @@ func (s *EmailService) SendReservationVoucherReminder(ctx context.Context, contr
 		PortalURL:     strings.TrimRight(s.config.PortalURL, "/") + "/reserva/" + contract.GUID + "/seguimiento",
 	}
 
-	body, err := s.renderTemplate("reservation_reminder.html", data)
+	body, err := s.renderTemplate(ctx, "reservation_reminder.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render reservation_reminder template: %v", err))
 		return err
@@ -369,7 +407,7 @@ func (s *EmailService) SendContractApproved(ctx context.Context, contract *model
 		PortalURL:        strings.TrimRight(s.config.PortalURL, "/") + "/mis-reservas",
 	}
 
-	body, err := s.renderTemplate("contract_approved.html", data)
+	body, err := s.renderTemplate(ctx, "contract_approved.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render contract_approved template: %v", err))
 		return err
@@ -424,7 +462,7 @@ func (s *EmailService) SendContractRejected(ctx context.Context, contract *model
 		AppURL:      s.config.AppURL,
 		PortalURL:   strings.TrimRight(s.config.PortalURL, "/") + "/mis-reservas",
 	}
-	body, err := s.renderTemplate("contract_rejected.html", data)
+	body, err := s.renderTemplate(ctx, "contract_rejected.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render contract_rejected template: %v", err))
 		return err
@@ -490,7 +528,7 @@ func (s *EmailService) SendPaymentApproved(ctx context.Context, payment *models.
 		AppURL:            s.config.AppURL,
 	}
 
-	body, err := s.renderTemplate("payment_approved.html", data)
+	body, err := s.renderTemplate(ctx, "payment_approved.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render payment_approved template: %v", err))
 		return err
@@ -535,7 +573,7 @@ func (s *EmailService) SendPaymentRejected(ctx context.Context, contract *models
 		AppURL:      s.config.AppURL,
 	}
 
-	body, err := s.renderTemplate("payment_rejected.html", data)
+	body, err := s.renderTemplate(ctx, "payment_rejected.html", data)
 	if err != nil {
 		return err
 	}
@@ -586,7 +624,7 @@ func (s *EmailService) SendOverduePayments(ctx context.Context, user *models.Use
 		AppURL:   s.config.AppURL,
 	}
 
-	body, err := s.renderTemplate("overdue_payment.html", data)
+	body, err := s.renderTemplate(ctx, "overdue_payment.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render overdue_payment template: %v", err))
 		return err
@@ -633,7 +671,7 @@ func (s *EmailService) SendUpcomingPayments(ctx context.Context, user *models.Us
 		AppURL:   s.config.AppURL,
 	}
 
-	body, err := s.renderTemplate("upcoming_payment.html", data)
+	body, err := s.renderTemplate(ctx, "upcoming_payment.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render upcoming_payment template: %v", err))
 		return err
@@ -687,7 +725,7 @@ func (s *EmailService) SendReservationApproved(ctx context.Context, contract *mo
 		PortalURL:     strings.TrimRight(s.config.PortalURL, "/") + "/reserva/" + contract.GUID + "/seguimiento",
 	}
 
-	body, err := s.renderTemplate("reservation_approved.html", data)
+	body, err := s.renderTemplate(ctx, "reservation_approved.html", data)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Failed to render reservation_approved template: %v", err))
 		return err
@@ -709,14 +747,23 @@ func (s *EmailService) SendReservationApproved(ctx context.Context, contract *mo
 	return nil
 }
 
-func (s *EmailService) renderTemplate(name string, data interface{}) (string, error) {
-	tmpl, err := template.ParseFS(emailTemplates, "templates/email/"+name)
+// welcomeEmailSubject builds the account-created subject with the configured
+// application name.
+func welcomeEmailSubject(appName string) string {
+	return fmt.Sprintf("¡Bienvenido a %s!", appName)
+}
+
+func (s *EmailService) renderTemplate(ctx context.Context, name string, data interface{}) (string, error) {
+	appName := s.brandName(ctx)
+	tmpl, err := template.New(name).Funcs(template.FuncMap{
+		"brandName": func() string { return appName },
+	}).ParseFS(emailTemplates, "templates/email/"+name)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse template %s: %w", name, err)
 	}
 
 	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
+	if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		return "", fmt.Errorf("failed to execute template %s: %w", name, err)
 	}
 

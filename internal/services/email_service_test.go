@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/resend/resend-go/v2"
@@ -9,6 +10,7 @@ import (
 	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/sjperalta/fintera-api/pkg/logger"
 	"github.com/stretchr/testify/assert"
+	"gorm.io/gorm"
 )
 
 func TestEmailService_checkEmailPreconditions(t *testing.T) {
@@ -154,4 +156,118 @@ func TestApplyRecipientOverride(t *testing.T) {
 	assert.Nil(t, original)
 	assert.Equal(t, []string{"customer@example.com"}, prod.To)
 	assert.Equal(t, "Bienvenido", prod.Subject)
+}
+
+type stubEmailBrandingRepo struct {
+	branding *models.Branding
+	err      error
+}
+
+func (r stubEmailBrandingRepo) Get(context.Context) (*models.Branding, error) {
+	return r.branding, r.err
+}
+
+func TestEmailService_brandName(t *testing.T) {
+	logger.Setup("test")
+
+	tests := []struct {
+		name string
+		repo BrandingProvider
+		want string
+	}{
+		{
+			name: "configured name is trimmed",
+			repo: stubEmailBrandingRepo{branding: &models.Branding{AppName: "  Grupo Alpha  "}},
+			want: "Grupo Alpha",
+		},
+		{
+			name: "no repository falls back to default",
+			repo: nil,
+			want: models.DefaultAppName,
+		},
+		{
+			name: "missing row falls back to default",
+			repo: stubEmailBrandingRepo{err: gorm.ErrRecordNotFound},
+			want: models.DefaultAppName,
+		},
+		{
+			name: "read error falls back to default",
+			repo: stubEmailBrandingRepo{err: errors.New("database unavailable")},
+			want: models.DefaultAppName,
+		},
+		{
+			name: "empty name falls back to default",
+			repo: stubEmailBrandingRepo{branding: &models.Branding{AppName: "   "}},
+			want: models.DefaultAppName,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewEmailService(&config.Config{})
+			service.SetBrandingRepository(tt.repo)
+			assert.Equal(t, tt.want, service.brandName(context.Background()))
+		})
+	}
+}
+
+func TestEmailService_renderTemplateUsesBranding(t *testing.T) {
+	logger.Setup("test")
+
+	service := NewEmailService(&config.Config{})
+	service.SetBrandingRepository(stubEmailBrandingRepo{
+		branding: &models.Branding{AppName: "Grupo Alpha"},
+	})
+
+	body, err := service.renderTemplate(context.Background(), "account_created.html", map[string]interface{}{
+		"Name":         "Pedro Josue Mendoza",
+		"AppURL":       "https://portal.example.com/acceso",
+		"ShowPassword": false,
+	})
+
+	assert.NoError(t, err)
+	assert.Contains(t, body, `<div class="logo">Grupo Alpha</div>`)
+	assert.Contains(t, body, "¡Bienvenido a Grupo Alpha!")
+	assert.Contains(t, body, "&copy; 2026 Grupo Alpha.")
+	assert.NotContains(t, body, "Fintera")
+}
+
+func TestEmailService_renderTemplateFallsBackToDefaultName(t *testing.T) {
+	logger.Setup("test")
+
+	service := NewEmailService(&config.Config{})
+
+	body, err := service.renderTemplate(context.Background(), "account_created.html", map[string]interface{}{
+		"Name":         "Pedro Josue Mendoza",
+		"AppURL":       "https://portal.example.com/acceso",
+		"ShowPassword": false,
+	})
+
+	assert.NoError(t, err)
+	assert.Contains(t, body, `<div class="logo">Fintera</div>`)
+	assert.Contains(t, body, "&copy; 2026 Fintera.")
+}
+
+func TestEmailService_renderTemplateEscapesBrandName(t *testing.T) {
+	logger.Setup("test")
+
+	service := NewEmailService(&config.Config{})
+	service.SetBrandingRepository(stubEmailBrandingRepo{
+		branding: &models.Branding{AppName: `Grupo <Alpha>`},
+	})
+
+	body, err := service.renderTemplate(context.Background(), "account_created.html", map[string]interface{}{
+		"Name":         "Pedro Josue Mendoza",
+		"AppURL":       "https://portal.example.com/acceso",
+		"ShowPassword": false,
+	})
+
+	assert.NoError(t, err)
+	assert.Contains(t, body, "Grupo &lt;Alpha&gt;")
+	assert.NotContains(t, body, "Grupo <Alpha>")
+}
+
+func TestWelcomeEmailSubject(t *testing.T) {
+	assert.Equal(t, "¡Bienvenido a Grupo Alpha!", welcomeEmailSubject("Grupo Alpha"))
+	assert.Equal(t, "¡Bienvenido a Fintera!", welcomeEmailSubject(models.DefaultAppName))
 }

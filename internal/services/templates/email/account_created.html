@@ -100,11 +100,11 @@
 <body>
     <div class="container">
         <div class="header">
-            <div class="logo">Fintera</div>
+            <div class="logo">{{brandName}}</div>
         </div>
         <div class="content">
             <div class="icon">🎉</div>
-            <h1>¡Bienvenido a Fintera!</h1>
+            <h1>¡Bienvenido a {{brandName}}!</h1>
             <p>Hola {{.Name}},</p>
             <p>Tu cuenta ha sido creada exitosamente. Estamos emocionados de acompañarte en este viaje.</p>
             {{if .ShowPassword}}
@@ -118,7 +118,7 @@
             <a href="{{.AppURL}}" class="button">Iniciar Sesión</a>
         </div>
         <div class="footer">
-            <p>&copy; 2026 Fintera. Todos los derechos reservados.</p>
+            <p>&copy; 2026 {{brandName}}. Todos los derechos reservados.</p>
         </div>
     </div>
 </body>
