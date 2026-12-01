@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -87,7 +88,7 @@ func TestContractRepository_GetStats(t *testing.T) {
 		WithArgs(models.LotStatusReserved).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-	stats, err := repo.GetStats(context.Background())
+	stats, err := repo.GetStats(context.Background(), 0)
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(11), stats.Total)
@@ -528,5 +529,55 @@ func TestContractRepository_ListAdminSellerScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), total)
 	assert.Empty(t, contracts)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// The contracts KPI row must agree with a seller-filtered table, so every
+// contract-derived aggregate carries the same scope predicate the list uses.
+// sqlmock matches by regexp search, so the fragment is asserted without the
+// parentheses GORM adds around it.
+func sellerScopeRegex(first int) string {
+	return fmt.Sprintf(
+		`contracts\.creator_id = \$%d OR \(contracts\.seller_id = \$%d AND contracts\.assignment_status = \$%d\)`,
+		first, first+1, first+2,
+	)
+}
+
+func TestContractRepository_GetStatsScopedToSeller(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	mock.ExpectQuery(`SELECT status, count\(\*\) as count FROM "contracts" .*`+sellerScopeRegex(1)).
+		WithArgs(uint(4), uint(4), models.AssignmentStatusAccepted).
+		WillReturnRows(sqlmock.NewRows([]string{"status", "count"}).
+			AddRow(models.ContractStatusApproved, 2))
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "contracts" WHERE active = \$1 .*`+sellerScopeRegex(2)).
+		WithArgs(true, uint(4), uint(4), models.AssignmentStatusAccepted).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+
+	mock.ExpectQuery(`FROM "payments" JOIN contracts ON contracts\.id = payments\.contract_id WHERE contracts\.active = \$1 AND payments\.status IN \(\$2,\$3\) .*`+sellerScopeRegex(4)).
+		WithArgs(true, models.PaymentStatusPending, models.PaymentStatusSubmitted, uint(4), uint(4), models.AssignmentStatusAccepted).
+		WillReturnRows(sqlmock.NewRows([]string{"coalesce"}).AddRow(500))
+
+	mock.ExpectQuery(`as total, COUNT\(\*\) as count FROM "payments" JOIN contracts ON contracts\.id = payments\.contract_id WHERE contracts\.active = \$1 AND payments\.status = \$2 AND payments\.due_date < CURRENT_DATE .*`+sellerScopeRegex(3)).
+		WithArgs(true, models.PaymentStatusPending, uint(4), uint(4), models.AssignmentStatusAccepted).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "count"}).AddRow(100, 1))
+
+	// Reservations without a contract have no seller, so that count stays global.
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "lots" WHERE status = \$1 AND NOT EXISTS`).
+		WithArgs(models.LotStatusReserved).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	stats, err := repo.GetStats(context.Background(), 4)
+
+	require.NoError(t, err)
+	// The only status group returned is the seller's two approved contracts.
+	assert.Equal(t, int64(2), stats.Total)
+	assert.Equal(t, int64(2), stats.Approved)
+	assert.Equal(t, int64(2), stats.Active)
+	assert.Equal(t, float64(500), stats.PendingBalance)
+	assert.Equal(t, float64(100), stats.Overdue)
+	assert.Equal(t, int64(1), stats.ReservationsWithoutContract)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

@@ -2549,7 +2549,12 @@ paths:
       consumes:
       - application/json
       description: 'Get contract statistics: status counts plus active outstanding
-        and overdue amounts.'
+        and overdue amounts. Admins may scope them to one seller with seller_id.'
+      parameters:
+      - description: 'Admin only: scope the counts to one seller''s contracts'
+        in: query
+        name: seller_id
+        type: integer
       produces:
       - application/json
       responses:
@@ -6362,6 +6367,43 @@ paths:
       security:
       - BearerAuth: []
       summary: Update Locale
+      tags:
+      - Users
+  /users/clients:
+    get:
+      description: |-
+        Clients of every seller (or of one seller with seller_id), with
+        contract lines, reserved lot, derived state and creator. Admin only.
+      parameters:
+      - description: Restrict to one seller's portfolio
+        in: query
+        name: seller_id
+        type: integer
+      - description: Search by client name, email or lot
+        in: query
+        name: search_term
+        type: string
+      - default: 1
+        description: Page number
+        in: query
+        name: page
+        type: integer
+      - default: 50
+        description: Items per page
+        in: query
+        name: per_page
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List all clients
       tags:
       - Users
   /users/send_recovery_code:

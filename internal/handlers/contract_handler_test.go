@@ -142,7 +142,7 @@ func (s *contractRepoStub) MarkCommissionPaid(_ context.Context, _ uint, _ uint,
 	return amount, nil, s.err
 }
 
-func (s *contractRepoStub) GetStats(context.Context) (*repository.ContractStats, error) {
+func (s *contractRepoStub) GetStats(context.Context, uint) (*repository.ContractStats, error) {
 	return s.stats, s.err
 }
 

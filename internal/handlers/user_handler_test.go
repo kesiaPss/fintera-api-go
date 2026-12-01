@@ -779,3 +779,78 @@ func TestUserHandler_Create_RejectsUnavailableSeller(t *testing.T) {
 	// The target is not a seller, so the client must not be created.
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
+
+func TestUserHandler_AllClients(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	creatorID := uint(1)
+	mockRepo := &mockUserRepo{}
+	mockRepo.mockListClients = func(context.Context, uint, string, int, int) ([]models.User, int64, error) {
+		return []models.User{
+			{ID: 10, FullName: "Milton Perez", Role: models.RoleUser, CreatedBy: &creatorID},
+		}, 1, nil
+	}
+	mockRepo.mockFindByIDs = func(context.Context, []uint) ([]models.User, error) {
+		return []models.User{{ID: 1, FullName: "Cristofer Hernandez", Role: models.RoleSeller}}, nil
+	}
+
+	userService := services.NewUserService(mockRepo, &contractRepoStub{}, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	// Unfiltered: every seller's clients, and no seller block.
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("GET", "/users/clients", nil)
+	handler.AllClients(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var unfiltered struct {
+		Clients []struct {
+			ID          uint   `json:"id"`
+			CreatorName string `json:"creator_name"`
+		} `json:"clients"`
+		Seller  *struct{} `json:"seller"`
+		Summary struct {
+			Clients int64 `json:"clients"`
+		} `json:"summary"`
+	}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &unfiltered))
+	require.Len(t, unfiltered.Clients, 1)
+	assert.Equal(t, "Cristofer Hernandez", unfiltered.Clients[0].CreatorName)
+	assert.Nil(t, unfiltered.Seller)
+	assert.Equal(t, int64(1), unfiltered.Summary.Clients)
+
+	// With seller_id the handler validates the seller and reports it.
+	wFiltered := httptest.NewRecorder()
+	cFiltered, _ := gin.CreateTestContext(wFiltered)
+	cFiltered.Request, _ = http.NewRequest("GET", "/users/clients?seller_id=1", nil)
+	mockRepo.mockFindByID = func(context.Context, uint) (*models.User, error) {
+		return &models.User{ID: 1, FullName: "Cristofer Hernandez", Role: models.RoleSeller, Status: models.StatusActive}, nil
+	}
+	handler.AllClients(cFiltered)
+
+	require.Equal(t, http.StatusOK, wFiltered.Code)
+	var filtered struct {
+		Seller struct {
+			ID       uint   `json:"id"`
+			FullName string `json:"full_name"`
+		} `json:"seller"`
+	}
+	assert.NoError(t, json.Unmarshal(wFiltered.Body.Bytes(), &filtered))
+	assert.Equal(t, uint(1), filtered.Seller.ID)
+	assert.Equal(t, "Cristofer Hernandez", filtered.Seller.FullName)
+}
+
+func TestUserHandler_AllClients_RejectsInvalidSellerID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	userService := services.NewUserService(&mockUserRepo{}, &contractRepoStub{}, nil, nil, nil, nil)
+	handler := NewUserHandler(userService, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("GET", "/users/clients?seller_id=abc", nil)
+	handler.AllClients(c)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}

@@ -43,6 +43,7 @@ type UserRepository interface {
 	CountAllClientsByCreator(ctx context.Context, creatorIDs []uint) (map[uint]int64, error)
 	// ListClientsByCreator pages one seller's client portfolio. Historical
 	// imports are excluded: they are migrated sales records, not a live book.
+	// creatorID 0 lists every seller's clients (the unfiltered portfolio view).
 	ListClientsByCreator(ctx context.Context, creatorID uint, search string, page, perPage int) ([]models.User, int64, error)
 	// FindClientsOwnedBy returns the given clients that are still owned by
 	// ownerID. It is the reassignment precondition, so a client moved by a
@@ -168,8 +169,12 @@ func (r *userRepository) ListClientsByCreator(ctx context.Context, creatorID uin
 		Model(&models.User{}).
 		Where("discarded_at IS NULL").
 		Where("role = ?", models.RoleUser).
-		Where("historical_client = ?", false).
-		Where("created_by = ?", creatorID)
+		Where("historical_client = ?", false)
+
+	// creatorID 0 means the whole client book: the all-sellers portfolio view.
+	if creatorID > 0 {
+		db = db.Where("created_by = ?", creatorID)
+	}
 
 	if term := strings.TrimSpace(search); term != "" {
 		like := "%" + term + "%"

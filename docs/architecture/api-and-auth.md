@@ -112,6 +112,7 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | `DELETE` | `/users/:user_id` |
 | `PUT` | `/users/:user_id/toggle_status` |
 | `POST` | `/users/:user_id/restore` |
+| `GET` | `/users/clients` |
 | `GET` | `/users/:user_id/clients` |
 | `POST` | `/users/:user_id/clients/reassign` |
 | `GET` | `/users/:user_id/identity_documents` |

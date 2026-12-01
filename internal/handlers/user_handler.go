@@ -343,23 +343,57 @@ func (h *UserHandler) Clients(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ID de usuario inválido"})
 		return
 	}
+	h.writeClients(c, uint(id))
+}
+
+// @Summary List all clients
+// @Description Clients of every seller (or of one seller with seller_id), with
+// @Description contract lines, reserved lot, derived state and creator. Admin only.
+// @Tags Users
+// @Produce json
+// @Param seller_id query int false "Restrict to one seller's portfolio"
+// @Param search_term query string false "Search by client name, email or lot"
+// @Param page query int false "Page number" default(1)
+// @Param per_page query int false "Items per page" default(50)
+// @Success 200 {object} map[string]interface{}
+// @Security BearerAuth
+// @Router /users/clients [get]
+func (h *UserHandler) AllClients(c *gin.Context) {
+	var sellerID uint
+	if value := c.Query("seller_id"); value != "" {
+		parsed, err := strconv.ParseUint(value, 10, 32)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "ID de vendedor inválido"})
+			return
+		}
+		sellerID = uint(parsed)
+	}
+	h.writeClients(c, sellerID)
+}
+
+// writeClients answers both portfolio routes. sellerID 0 means every seller, and
+// then the payload omits the seller block so the UI hides per-seller affordances.
+func (h *UserHandler) writeClients(c *gin.Context, sellerID uint) {
 	query := ParseListQuery(c)
-	result, err := h.userService.SellerClients(c.Request.Context(), uint(id), query.Search, query.Page, query.PerPage)
+	result, err := h.userService.SellerClients(c.Request.Context(), sellerID, query.Search, query.Page, query.PerPage)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	payload := gin.H{
 		"clients": result.Clients,
 		"summary": result.Summary,
-		"seller":  gin.H{"id": id, "full_name": result.SellerName},
 		"pagination": gin.H{
 			"page":        query.Page,
 			"per_page":    query.PerPage,
 			"total":       result.Total,
 			"total_pages": (result.Total + int64(query.PerPage) - 1) / int64(query.PerPage),
 		},
-	})
+	}
+	if sellerID > 0 {
+		payload["seller"] = gin.H{"id": sellerID, "full_name": result.SellerName}
+	}
+	c.JSON(http.StatusOK, payload)
 }
 
 // ReassignClientsRequest is the portfolio move payload.

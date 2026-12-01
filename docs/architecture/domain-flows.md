@@ -127,6 +127,10 @@ assignment backfill remain follow-up work and do not claim the same atomicity.
   filtered portfolio, not the current page, so the header subtotal stays
   consistent. Cancelled and rejected contracts are excluded, and historical
   imports (`historical_client`) are not part of a live book.
+- `GET /users/clients` is the same listing without an owner filter: every
+  seller's clients, optionally narrowed with `seller_id`. The response carries the
+  `seller` block only when a seller is in context, which is how the UI decides
+  whether to offer reassignment and the contracts deep link.
 - `POST /users/{user_id}/clients/reassign` (`target_seller_id`, `client_ids`,
   optional `reason`) moves only the portfolio: contracts, payments and
   commissions keep their original seller. The target must be an active seller,
@@ -135,6 +139,14 @@ assignment backfill remain follow-up work and do not claim the same atomicity.
   reports `reassigned` and `remaining` and the UI surfaces a partial move.
 - Every moved client writes one `REASSIGN` / `User` audit entry naming the
   origin, the target and the reason.
+
+Contract listings and KPIs follow the same owner idea: `GET /contracts` and
+`GET /contracts/stats` accept `seller_id` (admin only) and scope with
+`creator_id = ? OR (seller_id = ? AND assignment_status = accepted)`, the
+predicate a seller's own view already uses. The stats are scoped so the KPI strip
+agrees with the filtered table, except `reservations_without_contract`, which
+counts lots that never produced a contract and therefore has no seller. Non-admin
+callers cannot widen their own scope: the parameter is ignored for them.
 
 ### Close (`ContractService.Close`)
 

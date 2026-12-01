@@ -115,15 +115,26 @@ func (h *ContractHandler) Index(c *gin.Context) {
 }
 
 // @Summary Get Contract Stats
-// @Description Get contract statistics: status counts plus active outstanding and overdue amounts.
+// @Description Get contract statistics: status counts plus active outstanding and overdue amounts. Admins may scope them to one seller with seller_id.
 // @Tags Contracts
 // @Accept json
 // @Produce json
+// @Param seller_id query int false "Admin only: scope the counts to one seller's contracts"
 // @Success 200 {object} repository.ContractStats
 // @Security BearerAuth
 // @Router /contracts/stats [get]
 func (h *ContractHandler) GetStats(c *gin.Context) {
-	stats, err := h.contractService.GetStats(c.Request.Context())
+	// Only admins may scope the counts, and the parameter never widens a
+	// seller's view: non-admins keep the deployment-wide numbers they had.
+	var sellerID uint
+	if middleware.IsAdmin(c) {
+		if value := c.Query("seller_id"); value != "" {
+			if parsed, err := strconv.ParseUint(value, 10, 32); err == nil {
+				sellerID = uint(parsed)
+			}
+		}
+	}
+	stats, err := h.contractService.GetStats(c.Request.Context(), sellerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

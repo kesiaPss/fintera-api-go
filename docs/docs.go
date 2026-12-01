@@ -1096,7 +1096,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get contract statistics: status counts plus active outstanding and overdue amounts.",
+                "description": "Get contract statistics: status counts plus active outstanding and overdue amounts. Admins may scope them to one seller with seller_id.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1107,6 +1107,14 @@ const docTemplate = `{
                     "Contracts"
                 ],
                 "summary": "Get Contract Stats",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Admin only: scope the counts to one seller's contracts",
+                        "name": "seller_id",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -6449,6 +6457,60 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/users/clients": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Clients of every seller (or of one seller with seller_id), with\ncontract lines, reserved lot, derived state and creator. Admin only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Users"
+                ],
+                "summary": "List all clients",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Restrict to one seller's portfolio",
+                        "name": "seller_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by client name, email or lot",
+                        "name": "search_term",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Items per page",
+                        "name": "per_page",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
