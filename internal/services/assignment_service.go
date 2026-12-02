@@ -150,15 +150,9 @@ func (s *AssignmentService) ApplyOnCreate(ctx context.Context, contract *models.
 		return err
 	}
 	if seller == nil {
-		if err := s.auditContract(ctx, "ASSIGN_NONE",
-			fmt.Sprintf("No hay vendedores activos para el contrato %d", contract.ID), contract.ID); err != nil {
-			return err
-		}
-		return s.repo.UpdateContractAssignment(ctx, contract.ID, repository.ContractAssignmentUpdate{
-			Origin:     models.AssignmentOriginAutomatic,
-			Status:     models.AssignmentStatusNone,
-			AssignedAt: contract.AssignedAt,
-		})
+		// The schema requires a non-null seller_id: reject the reservation
+		// instead of persisting a contract without an owner.
+		return ErrNoActiveSellers
 	}
 	if usedFallback {
 		if err := s.auditContract(ctx, "ASSIGN_FALLBACK",
@@ -628,9 +622,11 @@ func (s *AssignmentService) expire(ctx context.Context, assignment *models.Assig
 	return s.reassign(ctx, assignment, now)
 }
 
-// reassign clears the current seller and offers the reservation to the next
-// eligible seller. When nobody is eligible the reservation stays without a
-// seller and is never cancelled.
+// reassign offers the reservation to the next eligible seller. The next seller
+// is chosen before the contract is touched, and the move from the old seller to
+// the new one happens in the single contract update of the new offer. When the
+// pool is empty the current seller stays assigned (status none) with an audit
+// entry: the schema requires a non-null seller_id, so it is never cleared.
 func (s *AssignmentService) reassign(ctx context.Context, assignment *models.Assignment, now time.Time) error {
 	contract := assignment.Contract
 	if contract.ID == 0 {
@@ -644,36 +640,23 @@ func (s *AssignmentService) reassign(ctx context.Context, assignment *models.Ass
 		contract = *loaded
 	}
 
-	if contract.Status != models.ContractStatusPending && contract.Status != models.ContractStatusSubmitted {
-		return s.repo.UpdateContractAssignment(ctx, contract.ID, repository.ContractAssignmentUpdate{
-			Origin:           originOrAutomatic(contract.AssignmentOrigin),
-			Status:           models.AssignmentStatusNone,
-			AssignedAt:       contract.AssignedAt,
-			AcceptDeadlineAt: nil,
-			RespondedAt:      &now,
-		})
-	}
-
-	if err := s.repo.UpdateContractAssignment(ctx, contract.ID, repository.ContractAssignmentUpdate{
-		Origin:           originOrAutomatic(contract.AssignmentOrigin),
-		Status:           models.AssignmentStatusNone,
-		AssignedAt:       contract.AssignedAt,
-		AcceptDeadlineAt: nil,
-		RespondedAt:      &now,
-	}); err != nil {
-		return err
-	}
-
 	seller, usedFallback, err := s.chooseAutomaticSeller(ctx, contract.ID, nil)
 	if err != nil {
 		return err
 	}
 	if seller == nil {
 		if err := s.auditContract(ctx, "ASSIGN_NONE",
-			fmt.Sprintf("Sin vendedores activos para reasignar el contrato %d", contract.ID), contract.ID); err != nil {
+			fmt.Sprintf("Sin vendedores activos para reasignar el contrato %d; conserva su vendedor actual", contract.ID), contract.ID); err != nil {
 			return err
 		}
-		return nil
+		return s.repo.UpdateContractAssignment(ctx, contract.ID, repository.ContractAssignmentUpdate{
+			SellerID:         contract.SellerID,
+			Origin:           originOrAutomatic(contract.AssignmentOrigin),
+			Status:           models.AssignmentStatusNone,
+			AssignedAt:       contract.AssignedAt,
+			AcceptDeadlineAt: nil,
+			RespondedAt:      &now,
+		})
 	}
 	if usedFallback {
 		if err := s.auditContract(ctx, "ASSIGN_FALLBACK",

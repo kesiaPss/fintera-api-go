@@ -557,15 +557,7 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 		AutoAccept:        autoAcceptAssignment,
 	}, identityUploads, documentPaths)
 	if err != nil {
-		if errors.Is(err, services.ErrAssignmentSellerInactive) {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El vendedor seleccionado no está activo", "code": "SELLER_INACTIVE"})
-			return
-		}
-		if guest && strings.Contains(strings.ToLower(err.Error()), "no está disponible") {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El lote ya no está disponible", "code": "LOT_UNAVAILABLE"})
-			return
-		}
-		writeIdentityDocumentError(c, err)
+		writeContractCreationError(c, err, guest)
 		return
 	}
 
@@ -596,6 +588,25 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 		// not written, on purpose.
 		"already_present": identityResult.AlreadyPresent,
 	})
+}
+
+// writeContractCreationError maps the typed failures of the reservation
+// creation to their HTTP responses. NO_ACTIVE_SELLERS keeps the request from
+// persisting a contract without an owner: the schema requires a seller.
+func writeContractCreationError(c *gin.Context, err error, guest bool) {
+	if errors.Is(err, services.ErrAssignmentSellerInactive) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El vendedor seleccionado no está activo", "code": "SELLER_INACTIVE"})
+		return
+	}
+	if errors.Is(err, services.ErrNoActiveSellers) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "No hay vendedores activos", "code": "NO_ACTIVE_SELLERS"})
+		return
+	}
+	if guest && strings.Contains(strings.ToLower(err.Error()), "no está disponible") {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El lote ya no está disponible", "code": "LOT_UNAVAILABLE"})
+		return
+	}
+	writeIdentityDocumentError(c, err)
 }
 
 // collectContractUploads reads the files of a contract creation request and

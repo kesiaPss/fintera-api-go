@@ -60,8 +60,9 @@ func seedOverdueContract(t *testing.T, db *gorm.DB, overdueCount int) *models.Co
 	require.NoError(t, db.Create(&lot).Error)
 
 	contract := models.Contract{
-		LotID: lot.ID, ApplicantUserID: user.ID, PaymentTerm: overdueCount + 1,
-		GUID: "live-c-" + suffix, FinancingType: models.FinancingTypeDirect,
+		LotID: lot.ID, ApplicantUserID: user.ID, SellerID: &user.ID,
+		PaymentTerm: overdueCount + 1,
+		GUID:        "live-c-" + suffix, FinancingType: models.FinancingTypeDirect,
 		Status: models.ContractStatusApproved, Active: true,
 	}
 	require.NoError(t, db.Create(&contract).Error)

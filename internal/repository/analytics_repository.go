@@ -712,33 +712,40 @@ func (r *analyticsRepository) GetProjectPerformance(ctx context.Context, filters
 	return performance, nil
 }
 
+// GetSellerPerformance attributes each valid sale approved in the period to
+// its assigned seller (contracts.seller_id), regardless of the assignment
+// status and without a creator fallback. A sale is valid when its current
+// status is approved or closed: contracts cancelled or rejected afterwards are
+// excluded from both the amount and the count. The end bound is exclusive:
+// callers pass a date and the query covers the whole last day by adding one
+// day. The LEFT JOIN and the absence of user status filters keep every seller
+// in the output, including inactive ones with zero sales.
 func (r *analyticsRepository) GetSellerPerformance(ctx context.Context, filters models.AnalyticsFilters) ([]models.SellerPerformance, error) {
 	var results []models.SellerPerformance
 
-	// Query users (sellers) and left join based on filters
-	// We want Sum of Contracts Amount (Total Sales) and Count of Contracts (Approved Contracts)
-	// filtering by approved_at date range.
-	query := r.db.WithContext(ctx).Table("users").
-		Select("users.id as seller_id, users.full_name as seller_name, COALESCE(SUM(contracts.amount), 0) as total_sales, COUNT(contracts.id) as active_contracts").
-		Where("users.role = ?", models.RoleSeller).
-		Group("users.id, users.full_name")
-
-	// Construct dynamic LEFT JOIN to preserve sellers with 0 sales
-	joinParams := []interface{}{[]string{models.ContractStatusApproved, models.ContractStatusClosed}}
-	joinQuery := "LEFT JOIN contracts ON contracts.creator_id = users.id AND contracts.status IN (?)"
-
+	saleStatuses := []string{models.ContractStatusApproved, models.ContractStatusClosed}
+	joinQuery := "LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL AND contracts.status IN (?)"
+	joinParams := []interface{}{saleStatuses}
 	if filters.StartDate != nil {
 		joinQuery += " AND contracts.approved_at >= ?"
 		joinParams = append(joinParams, *filters.StartDate)
 	}
 	if filters.EndDate != nil {
-		joinQuery += " AND contracts.approved_at <= ?"
-		joinParams = append(joinParams, *filters.EndDate)
+		endExclusive := filters.EndDate.AddDate(0, 0, 1)
+		joinQuery += " AND contracts.approved_at < ?"
+		joinParams = append(joinParams, endExclusive)
+	}
+	if filters.ProjectID != nil {
+		joinQuery += " AND contracts.lot_id IN (SELECT id FROM lots WHERE project_id = ?)"
+		joinParams = append(joinParams, *filters.ProjectID)
 	}
 
-	query = query.Joins(joinQuery, joinParams...)
-
-	err := query.Scan(&results).Error
+	err := r.db.WithContext(ctx).Table("users").
+		Select("users.id as seller_id, users.full_name as seller_name, COALESCE(SUM(contracts.amount), 0) as total_sales, COUNT(contracts.id) as active_contracts").
+		Joins(joinQuery, joinParams...).
+		Where("users.role = ?", models.RoleSeller).
+		Group("users.id, users.full_name").
+		Scan(&results).Error
 	if err != nil {
 		return nil, err
 	}

@@ -16,9 +16,17 @@ import (
 // embedded interface satisfies the rest of repository.AnalyticsRepository.
 type fakeAnalyticsRepo struct {
 	repository.AnalyticsRepository
-	calls   map[string]int
-	metrics []models.ProjectOverviewMetrics
-	entries []repository.AnalyticsCacheEntry
+	calls     map[string]int
+	metrics   []models.ProjectOverviewMetrics
+	entries   []repository.AnalyticsCacheEntry
+	getCaches []cacheLookup
+	setCaches []cacheLookup
+}
+
+type cacheLookup struct {
+	key        string
+	hasProject bool
+	projectID  uint
 }
 
 func newFakeAnalyticsRepo() *fakeAnalyticsRepo {
@@ -32,13 +40,25 @@ func (f *fakeAnalyticsRepo) count(name string) {
 	f.calls[name]++
 }
 
-func (f *fakeAnalyticsRepo) GetCache(context.Context, string, *uint) (*models.AnalyticsCache, error) {
+func (f *fakeAnalyticsRepo) GetCache(_ context.Context, key string, projectID *uint) (*models.AnalyticsCache, error) {
 	f.count("GetCache")
+	lookup := cacheLookup{key: key}
+	if projectID != nil {
+		lookup.hasProject = true
+		lookup.projectID = *projectID
+	}
+	f.getCaches = append(f.getCaches, lookup)
 	return nil, gorm.ErrRecordNotFound
 }
 
-func (f *fakeAnalyticsRepo) SetCache(_ context.Context, _ string, _ *uint, _ interface{}, _ time.Duration) error {
+func (f *fakeAnalyticsRepo) SetCache(_ context.Context, key string, projectID *uint, _ interface{}, _ time.Duration) error {
 	f.count("SetCache")
+	lookup := cacheLookup{key: key}
+	if projectID != nil {
+		lookup.hasProject = true
+		lookup.projectID = *projectID
+	}
+	f.setCaches = append(f.setCaches, lookup)
 	return nil
 }
 
@@ -86,6 +106,11 @@ func (f *fakeAnalyticsRepo) GetLotDistribution(context.Context, *uint) (*models.
 func (f *fakeAnalyticsRepo) GetProjectPerformance(context.Context, models.AnalyticsFilters) ([]models.ProjectPerformance, error) {
 	f.count("GetProjectPerformance")
 	return nil, nil
+}
+
+func (f *fakeAnalyticsRepo) GetSellerPerformance(context.Context, models.AnalyticsFilters) ([]models.SellerPerformance, error) {
+	f.count("GetSellerPerformance")
+	return []models.SellerPerformance{{SellerID: 7, SellerName: "Ana Vendedor", TotalSales: 500000, ActiveContracts: 3}}, nil
 }
 
 func (f *fakeAnalyticsRepo) GetProjectOverviewMetrics(context.Context, *time.Time, *time.Time, *time.Time, *time.Time) ([]models.ProjectOverviewMetrics, error) {
@@ -248,4 +273,40 @@ func TestRefreshCacheWritesEveryProjectEvenWithoutActivity(t *testing.T) {
 	assert.True(t, globalKeys["analytics_overview"])
 	assert.True(t, globalKeys["analytics_distribution"])
 	assert.True(t, globalKeys["analytics_performance"])
+}
+
+func TestGetSellerPerformanceCacheKeyedPerProject(t *testing.T) {
+	repo := newFakeAnalyticsRepo()
+	service := NewAnalyticsService(repo, &fakeProjectRepo{}, nil, nil)
+
+	projectID := uint(5)
+	sellers, err := service.GetSellerPerformance(context.Background(), models.AnalyticsFilters{ProjectID: &projectID})
+
+	require.NoError(t, err)
+	require.Len(t, sellers, 1)
+
+	// Reads and writes use the project dimension: a project-scoped request
+	// never hits another project's cache entry.
+	require.Len(t, repo.getCaches, 1)
+	assert.Equal(t, "analytics_sellers_project_5", repo.getCaches[0].key)
+	assert.True(t, repo.getCaches[0].hasProject)
+	assert.Equal(t, uint(5), repo.getCaches[0].projectID)
+
+	require.Len(t, repo.setCaches, 1)
+	assert.Equal(t, "analytics_sellers_project_5", repo.setCaches[0].key)
+	assert.True(t, repo.setCaches[0].hasProject)
+	assert.Equal(t, uint(5), repo.setCaches[0].projectID)
+}
+
+func TestGetSellerPerformanceBypassesCacheWithDateFilter(t *testing.T) {
+	repo := newFakeAnalyticsRepo()
+	service := NewAnalyticsService(repo, &fakeProjectRepo{}, nil, nil)
+
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	_, err := service.GetSellerPerformance(context.Background(), models.AnalyticsFilters{StartDate: &start})
+
+	require.NoError(t, err)
+	assert.Zero(t, repo.calls["GetCache"], "date filters must bypass the cache")
+	assert.Zero(t, repo.calls["SetCache"], "date filters must not write the cache")
+	assert.Equal(t, 1, repo.calls["GetSellerPerformance"])
 }

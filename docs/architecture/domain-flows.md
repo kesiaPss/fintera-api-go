@@ -88,11 +88,18 @@ endpoint, never as a side effect of creating a contract.
   with `origin = referral`, `status = accepted`.
 - A manual `seller_id` creates a pending offer with the configured acceptance
   window.
-- Without a seller, the fairness selector picks an active high/medium seller and
-  creates a pending offer.
+- Without a seller, the fairness selector picks an active high/medium seller
+  (falling back to any active seller) and creates a pending offer. When no
+  active seller exists the reservation is rejected with `503` /
+  `NO_ACTIVE_SELLERS` before any contract row is written: `contracts.seller_id`
+  is `NOT NULL`.
 - `POST /contracts/{guid}/assignments` (admin) reassigns in any contract status.
   Pending offers are marked `superseded`; contracts outside `pending` /
   `submitted` are assigned directly so their commission is stable.
+- Assignment reject/expiry picks the next eligible seller before touching the
+  contract and moves the sale to the new seller only. When the pool is empty
+  the current seller stays assigned (`status = none`) with an `ASSIGN_NONE`
+  audit entry; the seller is never cleared to `NULL`.
 - If the commission was already paid to a different seller, reassignment
   reverses any active `credit_applications`, restores their amounts to the
   original credits, creates a pending `seller_commission_credits` row for the

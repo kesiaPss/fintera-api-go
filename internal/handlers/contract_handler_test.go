@@ -984,3 +984,34 @@ func TestCreateGuestRejectsNonCustomerRoles(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteContractCreationError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("no active sellers is a 503", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+
+		writeContractCreationError(c, services.ErrNoActiveSellers, true)
+
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		assert.Equal(t, "No hay vendedores activos", body["error"])
+		assert.Equal(t, "NO_ACTIVE_SELLERS", body["code"])
+	})
+
+	t.Run("inactive seller stays a 422", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+
+		writeContractCreationError(c, services.ErrAssignmentSellerInactive, true)
+
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		assert.Equal(t, "SELLER_INACTIVE", body["code"])
+	})
+}

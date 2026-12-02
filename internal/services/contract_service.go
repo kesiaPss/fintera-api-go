@@ -180,12 +180,37 @@ func (s *ContractService) CreateWithAssignment(ctx context.Context, contract *mo
 		contract.AssignmentStatus = models.AssignmentStatusNone
 	}
 
+	// The schema requires a non-null seller_id, so the automatic path must
+	// resolve its seller before the contract row is inserted. Without active
+	// sellers the request is rejected here and nothing is persisted.
+	var automaticFallbackUsed bool
+	if s.assignmentSvc != nil && contract.SellerID == nil && contract.AssignmentStatus == models.AssignmentStatusNone {
+		seller, usedFallback, err := s.assignmentSvc.chooseAutomaticSeller(ctx, contract.ID, nil)
+		if err != nil {
+			return err
+		}
+		if seller == nil {
+			return ErrNoActiveSellers
+		}
+		automaticFallbackUsed = usedFallback
+		contract.SellerID = &seller.ID
+		contract.AssignmentOrigin = models.AssignmentOriginAutomatic
+		contract.AssignmentStatus = models.AssignmentStatusPending
+		contract.AssignedAt = &now
+	}
+
 	if err := s.Create(ctx, contract, links...); err != nil {
 		return err
 	}
 	if s.assignmentSvc != nil {
 		if err := s.assignmentSvc.ApplyOnCreate(ctx, contract, now); err != nil {
 			return err
+		}
+		if automaticFallbackUsed {
+			if err := s.assignmentSvc.auditContract(ctx, "ASSIGN_FALLBACK",
+				fmt.Sprintf("Sin vendedores high/medium disponibles; se ofrece el contrato %d al vendedor con nivel bajo", contract.ID), contract.ID); err != nil {
+				logIgnoredError("write assignment fallback audit log", err)
+			}
 		}
 		// The automatic path picks the seller after the initial commission
 		// preview. Recalculate and persist so the stored amount uses the

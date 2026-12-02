@@ -82,7 +82,9 @@ Derived helpers: `Area()` uses `override_area` when set, otherwise
 
 Sales contracts linking an applicant to a lot.
 
-Key columns: `lot_id`, `creator_id`, `applicant_user_id`, `payment_term`,
+Key columns: `lot_id`, `seller_id` (NOT NULL, FK to `users`; the single source
+of truth for seller attribution and never null), `creator_id`,
+`applicant_user_id`, `payment_term`,
 `guid`, `financing_type` (`direct`, `bank`, `cash`), `status`, `amount`,
 `balance`, `commission_amount`, `down_payment`, `reserve_amount`,
 `max_payment_date` (required for cash, seller-managed for bank), `bank_name`,
@@ -313,6 +315,7 @@ with golang-migrate:
 | 000042 | `payments(contract_id, due_date)` index |
 | 000047 | `identity_documents` and `contract_identity_documents` |
 | 000049 | `general_settings` reservation, notification and regional policy columns |
+| 000050 | `contracts.seller_id` backfill (creator-if-seller, then round-robin among active sellers) + `NOT NULL` + FK to `users` |
 
 Applied migrations are immutable. Add a new numbered pair instead of editing
 history.
