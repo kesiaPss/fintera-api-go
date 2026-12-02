@@ -390,7 +390,7 @@ func TestGetSellerPerformance_WithoutDateFilters(t *testing.T) {
 	// Without dates every approved or closed contract with an approved_at
 	// counts; cancelled or rejected ones do not.
 	expectedQuery := `SELECT users.id as seller_id, users.full_name as seller_name, COALESCE(SUM(contracts.amount), 0) as total_sales, COUNT(contracts.id) as active_contracts FROM "users" LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL AND contracts.status IN ($1,$2) WHERE users.role = $3 GROUP BY users.id, users.full_name`
-	mock.ExpectQuery("^" + regexp.QuoteMeta(expectedQuery) + "$").
+	mock.ExpectQuery("^"+regexp.QuoteMeta(expectedQuery)+"$").
 		WithArgs(models.ContractStatusApproved, models.ContractStatusClosed, models.RoleSeller).
 		WillReturnRows(sqlmock.NewRows([]string{"seller_id", "seller_name", "total_sales", "active_contracts"}).
 			AddRow(7, "Vendedor inactivo", 250000, 1))
