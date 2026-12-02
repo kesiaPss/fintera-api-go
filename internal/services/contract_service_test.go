@@ -653,6 +653,53 @@ func TestContractService_CreateWithAssignmentAutoAcceptsSellerCreator(t *testing
 	}
 }
 
+func TestContractService_CreateWithAssignmentRejectsWithoutActiveSellers(t *testing.T) {
+	logger.Setup("test")
+
+	ctx := context.Background()
+	contractRepo := new(mockContractRepo)
+	lotRepo := new(mockLotRepo)
+	userRepo := new(mockUserRepoForContract)
+	paymentRepo := new(mockPaymentRepo)
+	ledgerRepo := new(mockLedgerRepo)
+
+	gdb, _ := setupMockDB(t)
+	auditSvc := NewAuditService(gdb)
+	worker := jobs.NewWorker(1)
+	t.Cleanup(func() { _ = worker.Shutdown(context.Background()) })
+
+	service := NewContractService(
+		contractRepo,
+		lotRepo,
+		userRepo,
+		paymentRepo,
+		ledgerRepo,
+		NewNotificationService(nil, nil),
+		NewEmailService(&config.Config{EnableEmailNotifications: false}),
+		auditSvc,
+		worker,
+	)
+
+	assignmentRepo := newFakeAssignmentRepo()
+	assignmentSvc := newTestAssignmentService(assignmentRepo)
+	service.SetAssignmentServices(nil, assignmentSvc)
+
+	contract := &models.Contract{
+		ID:              7,
+		LotID:           1,
+		ApplicantUserID: 2,
+	}
+
+	err := service.CreateWithAssignment(ctx, contract, ContractAssignmentInput{Origin: models.AssignmentOriginManual})
+
+	if !errors.Is(err, ErrNoActiveSellers) {
+		t.Fatalf("err = %v, want ErrNoActiveSellers", err)
+	}
+	// The guard fires before the insert: no contract row and no side effects.
+	contractRepo.AssertNotCalled(t, "Create", ctx, mock.AnythingOfType("*models.Contract"))
+	lotRepo.AssertNotCalled(t, "FindByID", ctx, uint(1))
+}
+
 func TestContractService_Reject(t *testing.T) {
 	// Initialize logger to avoid nil pointer dereference
 	logger.Setup("test")

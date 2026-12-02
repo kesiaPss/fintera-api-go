@@ -207,7 +207,7 @@ func TestApplyOnCreateAutomaticAssignsPendingOffer(t *testing.T) {
 	}
 }
 
-func TestApplyOnCreateLeavesReservationWithoutSellerWhenPoolEmpty(t *testing.T) {
+func TestApplyOnCreateRejectsReservationWhenPoolEmpty(t *testing.T) {
 	repo := newFakeAssignmentRepo()
 	service := newTestAssignmentService(repo)
 
@@ -215,18 +215,15 @@ func TestApplyOnCreateLeavesReservationWithoutSellerWhenPoolEmpty(t *testing.T) 
 	contract.AssignmentOrigin = models.AssignmentOriginAutomatic
 	contract.AssignmentStatus = models.AssignmentStatusNone
 
-	if err := service.ApplyOnCreate(context.Background(), &contract, assignmentTestNow); err != nil {
-		t.Fatal(err)
+	err := service.ApplyOnCreate(context.Background(), &contract, assignmentTestNow)
+	if !errors.Is(err, ErrNoActiveSellers) {
+		t.Fatalf("err = %v, want ErrNoActiveSellers", err)
 	}
 	if len(repo.assignments) != 0 {
 		t.Fatalf("assignments = %d", len(repo.assignments))
 	}
-	if len(repo.contractUpdates) != 1 {
-		t.Fatalf("contract updates = %d", len(repo.contractUpdates))
-	}
-	update := repo.contractUpdates[0].Update
-	if update.SellerID != nil || update.Status != models.AssignmentStatusNone {
-		t.Fatalf("update = %+v", update)
+	if len(repo.contractUpdates) != 0 {
+		t.Fatalf("contract must not be touched when the guard fires, updates = %d", len(repo.contractUpdates))
 	}
 }
 
@@ -446,12 +443,14 @@ func TestRejectExpiresAndReassignsToNextSeller(t *testing.T) {
 	}
 }
 
-func TestExpireOverdueReassignsAndStopsWhenPoolIsExhausted(t *testing.T) {
+func TestExpireOverdueReassignsAndKeepsSellerWhenPoolIsExhausted(t *testing.T) {
 	expiredSeller := testSeller(1, models.ScoreLevelHigh)
 	nextSeller := testSeller(2, models.ScoreLevelHigh)
 	repo := newFakeAssignmentRepo()
 	repo.assignable = []models.User{*expiredSeller}
 	deadline := assignmentTestNow.Add(-time.Minute)
+	expiredContract := testContract(10)
+	expiredContract.SellerID = &expiredSeller.ID
 	repo.assignments[1] = &models.Assignment{
 		ID:               1,
 		ContractID:       10,
@@ -459,7 +458,7 @@ func TestExpireOverdueReassignsAndStopsWhenPoolIsExhausted(t *testing.T) {
 		Origin:           models.AssignmentOriginAutomatic,
 		Status:           models.AssignmentStatusPending,
 		AcceptDeadlineAt: &deadline,
-		Contract:         testContract(10),
+		Contract:         expiredContract,
 	}
 	service := newTestAssignmentService(repo, expiredSeller, nextSeller)
 
@@ -473,8 +472,8 @@ func TestExpireOverdueReassignsAndStopsWhenPoolIsExhausted(t *testing.T) {
 		t.Fatalf("pool should be exhausted, got %d assignments", len(repo.assignments))
 	}
 	last := repo.contractUpdates[len(repo.contractUpdates)-1].Update
-	if last.SellerID != nil || last.Status != models.AssignmentStatusNone {
-		t.Fatalf("contract must stay without a seller, update = %+v", last)
+	if last.SellerID == nil || *last.SellerID != expiredSeller.ID || last.Status != models.AssignmentStatusNone {
+		t.Fatalf("the expired seller must stay assigned, update = %+v", last)
 	}
 	if repo.assignments[1].Contract.Status == models.ContractStatusCancelled {
 		t.Fatal("the reservation must never be cancelled")
@@ -501,6 +500,41 @@ func TestExpireOverdueReassignsAndStopsWhenPoolIsExhausted(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expected the reservation to be reassigned to the next seller")
+	}
+}
+
+func TestRejectWithEmptyPoolKeepsCurrentSeller(t *testing.T) {
+	rejecting := testSeller(1, models.ScoreLevelHigh)
+	repo := newFakeAssignmentRepo()
+	contract := testContract(10)
+	contract.SellerID = &rejecting.ID
+	repo.assignments[1] = &models.Assignment{
+		ID:         1,
+		ContractID: 10,
+		SellerID:   rejecting.ID,
+		Origin:     models.AssignmentOriginAutomatic,
+		Status:     models.AssignmentStatusPending,
+		AssignedAt: assignmentTestNow.Add(-time.Minute),
+		Contract:   contract,
+	}
+	service := newTestAssignmentService(repo, rejecting)
+
+	rejected, err := service.Reject(context.Background(), 1, rejecting.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected.Status != models.AssignmentStatusExpired {
+		t.Fatalf("status = %q", rejected.Status)
+	}
+	if len(repo.assignments) != 1 {
+		t.Fatalf("a new offer must not be created, assignments = %d", len(repo.assignments))
+	}
+	if len(repo.contractUpdates) != 1 {
+		t.Fatalf("contract updates = %d", len(repo.contractUpdates))
+	}
+	update := repo.contractUpdates[0].Update
+	if update.SellerID == nil || *update.SellerID != rejecting.ID || update.Status != models.AssignmentStatusNone {
+		t.Fatalf("the rejecting seller must stay assigned, update = %+v", update)
 	}
 }
 
