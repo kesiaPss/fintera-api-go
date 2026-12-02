@@ -332,6 +332,110 @@ func TestGetCollectionsByProject_SellerScope(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestGetSellerPerformance_AttributesByAssignedSeller(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
+	// The query joins on contracts.seller_id only: no creator fallback, no
+	// assignment status predicate and no contract status filter, so contracts
+	// approved in the period count even when they were cancelled afterwards.
+	expectedQuery := `SELECT users.id as seller_id, users.full_name as seller_name, COALESCE(SUM(contracts.amount), 0) as total_sales, COUNT(contracts.id) as active_contracts FROM "users" LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL AND contracts.approved_at >= $1 AND contracts.approved_at < $2 WHERE users.role = $3 GROUP BY users.id, users.full_name`
+	mock.ExpectQuery("^"+regexp.QuoteMeta(expectedQuery)+"$").
+		WithArgs(start, end.AddDate(0, 0, 1), models.RoleSeller).
+		WillReturnRows(sqlmock.NewRows([]string{"seller_id", "seller_name", "total_sales", "active_contracts"}).
+			AddRow(7, "Ana Vendedor", 500000, 3).
+			AddRow(8, "Vendedor sin ventas", 0, 0))
+
+	results, err := repo.GetSellerPerformance(context.Background(), models.AnalyticsFilters{StartDate: &start, EndDate: &end})
+
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, uint(7), results[0].SellerID)
+	assert.Equal(t, "Ana Vendedor", results[0].SellerName)
+	assert.Equal(t, 500000.0, results[0].TotalSales)
+	assert.Equal(t, 3, results[0].ActiveContracts)
+	// The LEFT JOIN keeps sellers without sales in the period with zero totals.
+	assert.Equal(t, uint(8), results[1].SellerID)
+	assert.Zero(t, results[1].TotalSales)
+	assert.Zero(t, results[1].ActiveContracts)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetSellerPerformance_CountsApprovalOnLastDayOfRange(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	// Only the end date is set; the bound is the start of the next day so the
+	// whole last day of the range is included.
+	end := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
+	expectedQuery := `SELECT users.id as seller_id, users.full_name as seller_name, COALESCE(SUM(contracts.amount), 0) as total_sales, COUNT(contracts.id) as active_contracts FROM "users" LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL AND contracts.approved_at < $1 WHERE users.role = $2 GROUP BY users.id, users.full_name`
+	mock.ExpectQuery("^"+regexp.QuoteMeta(expectedQuery)+"$").
+		WithArgs(end.AddDate(0, 0, 1), models.RoleSeller).
+		WillReturnRows(sqlmock.NewRows([]string{"seller_id", "seller_name", "total_sales", "active_contracts"}))
+
+	_, err := repo.GetSellerPerformance(context.Background(), models.AnalyticsFilters{EndDate: &end})
+
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetSellerPerformance_WithoutDateFilters(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	// Without dates every contract with an approved_at counts, whatever its
+	// current status.
+	expectedQuery := `SELECT users.id as seller_id, users.full_name as seller_name, COALESCE(SUM(contracts.amount), 0) as total_sales, COUNT(contracts.id) as active_contracts FROM "users" LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL WHERE users.role = $1 GROUP BY users.id, users.full_name`
+	mock.ExpectQuery("^" + regexp.QuoteMeta(expectedQuery) + "$").
+		WithArgs(models.RoleSeller).
+		WillReturnRows(sqlmock.NewRows([]string{"seller_id", "seller_name", "total_sales", "active_contracts"}).
+			AddRow(7, "Vendedor inactivo", 250000, 1))
+
+	results, err := repo.GetSellerPerformance(context.Background(), models.AnalyticsFilters{})
+
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	// Inactive sellers stay visible with their historical totals: there is no
+	// users.status or discarded_at predicate.
+	assert.Equal(t, uint(7), results[0].SellerID)
+	assert.Equal(t, 250000.0, results[0].TotalSales)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetSellerPerformance_ProjectFilterKeepsAllSellers(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewAnalyticsRepository(db)
+
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	projectID := uint(4)
+
+	// The project predicate lives inside the LEFT JOIN ON clause, so sellers
+	// without contracts in the project still appear.
+	expectedQuery := `SELECT users.id as seller_id, users.full_name as seller_name, COALESCE(SUM(contracts.amount), 0) as total_sales, COUNT(contracts.id) as active_contracts FROM "users" LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL AND contracts.approved_at >= $1 AND contracts.approved_at < $2 AND contracts.lot_id IN (SELECT id FROM lots WHERE project_id = $3) WHERE users.role = $4 GROUP BY users.id, users.full_name`
+	mock.ExpectQuery("^"+regexp.QuoteMeta(expectedQuery)+"$").
+		WithArgs(start, end.AddDate(0, 0, 1), projectID, models.RoleSeller).
+		WillReturnRows(sqlmock.NewRows([]string{"seller_id", "seller_name", "total_sales", "active_contracts"}).
+			AddRow(7, "Ana Vendedor", 300000, 2).
+			AddRow(8, "Otro proyecto", 0, 0))
+
+	results, err := repo.GetSellerPerformance(context.Background(), models.AnalyticsFilters{
+		ProjectID: &projectID,
+		StartDate: &start,
+		EndDate:   &end,
+	})
+
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, 300000.0, results[0].TotalSales)
+	assert.Zero(t, results[1].TotalSales)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // ledgerTotalFor returns the total of an entry type from a ledger breakdown.
 func ledgerTotalFor(t *testing.T, totals []models.LedgerTypeTotal, entryType string) float64 {
 	t.Helper()

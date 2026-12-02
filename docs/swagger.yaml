@@ -1539,8 +1539,14 @@ paths:
       - Analytics
   /analytics/sellers:
     get:
-      description: Returns performance metrics for all sellers
+      description: Returns performance metrics for all sellers, attributed to the
+        assigned seller of each contract approved in the period. Every seller is listed,
+        including inactive ones with zero totals.
       parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        type: integer
       - description: Start Date (ISO 8601)
         in: query
         name: start_date

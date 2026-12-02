@@ -270,10 +270,13 @@ func (s *AnalyticsService) GetPerformance(ctx context.Context, filters models.An
 
 func (s *AnalyticsService) GetSellerPerformance(ctx context.Context, filters models.AnalyticsFilters) ([]models.SellerPerformance, error) {
 	cacheKey := "analytics_sellers"
+	if filters.ProjectID != nil {
+		cacheKey += fmt.Sprintf("_project_%d", *filters.ProjectID)
+	}
 
 	// Bypass cache when date/year filters are present
 	if !filters.HasDateFilter() {
-		cached, err := s.analyticsRepo.GetCache(ctx, cacheKey, nil)
+		cached, err := s.analyticsRepo.GetCache(ctx, cacheKey, filters.ProjectID)
 		if err == nil && cached != nil {
 			var sellers []models.SellerPerformance
 			if err := json.Unmarshal(cached.Data, &sellers); err == nil {
@@ -288,7 +291,7 @@ func (s *AnalyticsService) GetSellerPerformance(ctx context.Context, filters mod
 	}
 
 	if !filters.HasDateFilter() {
-		_ = s.analyticsRepo.SetCache(ctx, cacheKey, nil, sellers, 30*time.Minute)
+		_ = s.analyticsRepo.SetCache(ctx, cacheKey, filters.ProjectID, sellers, 30*time.Minute)
 	}
 
 	return sellers, nil

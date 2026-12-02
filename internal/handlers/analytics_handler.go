@@ -73,9 +73,10 @@ func (h *AnalyticsHandler) Performance(c *gin.Context) {
 }
 
 // @Summary Get Seller Performance
-// @Description Returns performance metrics for all sellers
+// @Description Returns performance metrics for all sellers, attributed to the assigned seller of each contract approved in the period. Every seller is listed, including inactive ones with zero totals.
 // @Tags Analytics
 // @Produce json
+// @Param project_id query int false "Project ID"
 // @Param start_date query string false "Start Date (ISO 8601)"
 // @Param end_date query string false "End Date (ISO 8601)"
 // @Security BearerAuth

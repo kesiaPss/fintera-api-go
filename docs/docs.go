@@ -119,7 +119,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns performance metrics for all sellers",
+                "description": "Returns performance metrics for all sellers, attributed to the assigned seller of each contract approved in the period. Every seller is listed, including inactive ones with zero totals.",
                 "produces": [
                     "application/json"
                 ],
@@ -128,6 +128,12 @@ const docTemplate = `{
                 ],
                 "summary": "Get Seller Performance",
                 "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query"
+                    },
                     {
                         "type": "string",
                         "description": "Start Date (ISO 8601)",
