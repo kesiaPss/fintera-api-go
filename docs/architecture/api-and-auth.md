@@ -197,6 +197,34 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | `GET` | `/dashboard/seller` |
 | `GET` | `/audits` |
 
+#### Analytics responses
+
+The analytics endpoints honor `project_id`, `start_date` and `end_date`
+(`overview` additionally accepts `year` and `timeframe`; requests with date or
+year filters bypass `analytics_cache`).
+
+- `GET /analytics/overview` also returns `reservations_count` (contracts with a
+  `reservation` payment created in the window) and `income_mix`
+  (`down_payment`, `installments`, `late_interest`, `other`): collected money
+  by payment type whose four values sum to `total_revenue`, with paid late
+  interest (`payments.interest_amount`) reported separately and removed from
+  its base type.
+- `GET /analytics/distribution` also returns `projects`: one entry per project
+  with `project_id`, `project_name`, `available`, `reserved`, `financed`,
+  `fully_paid` and `total`, reconciling with the global counts.
+- `GET /analytics/performance` honors the date window: each project entry
+  carries `growth_percentage` (contracted amount of approved/closed contracts
+  by `approved_at` in the window versus the same window one year back), the
+  raw `current_amount` and `previous_amount` totals (so clients can weight
+  aggregate rows), and `has_previous_period` (false when the previous window
+  has no data, in which case the percentage is 0). `weekly_performance` was
+  removed.
+- `GET /payments/stats` adds `overdue.aging` (`days_30`, `days_60`,
+  `days_90_plus`, each with `amount`, `installments` and `clients`, on the
+  capital basis so the buckets sum to `total_overdue`),
+  `overdue.previous_month_total` and `overdue.top_clients` (`count`, `share`)
+  concentration. Bucket boundaries are shared with the overdue export.
+
 #### Historical sales (admin and seller)
 
 Sellers only see and edit the records they created; admins see everything.

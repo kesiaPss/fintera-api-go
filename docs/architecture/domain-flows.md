@@ -295,20 +295,17 @@ FSM `pending → readjustment`, used to mark a payment that needs re-terming.
 ## Background jobs
 
 Scheduled in `cmd/api/main.go` (`scheduleJobs`) with
-`Worker.ScheduleEveryImmediate`, which runs once at startup then at the given
-interval. The analytics cache refresh is the only job that runs immediately at
-startup; the heavier jobs use `Worker.ScheduleEveryImmediateJitter`, which
-delays the first run by a random offset (up to 90 seconds) so a restart or
-deploy does not fire every scan in the same second. On a memory-constrained
-container that simultaneous startup burst was itself a spike, and the jitter
-also desynchronizes replicas. First runs of those jobs may therefore land up to
-90 seconds late; interval cadence is unchanged.
+`Worker.ScheduleEveryImmediateJitter`, which delays the first run after startup
+by a random offset (up to 90 seconds) so a restart or deploy does not fire every
+scan in the same second. On a memory-constrained container that simultaneous
+startup burst was itself a spike, and the jitter also desynchronizes replicas.
+First runs of those jobs may therefore land up to 90 seconds late; interval
+cadence is unchanged.
 
 | Interval | Job | Function |
 | --- | --- | --- |
 | 12 hours | Overdue interest + notifications | `Payment.CalculateOverdueInterest`, `Payment.CheckOverduePayments` |
 | 8 hours | Credit scores | `CreditScore.UpdateAllScores` |
-| 15 minutes | Analytics cache refresh | `Analytics.RefreshCache` (immediate first run) |
 | 8 hours | Release unpaid reservations | `Contract.ReleaseUnpaidReservations` |
 | 24 hours | Payment reminder emails | `Payment.SendDailyPaymentReminderEmails`, `Payment.SendDailyUpcomingPaymentReminderEmails` |
 
@@ -473,12 +470,11 @@ every 8 hours.
 
 `AnalyticsService.GetOverview` uses `analytics_cache` with a 15-minute TTL for
 dashboard-style requests. Requests carrying date or year filters bypass the
-cache so filtered analytics are always fresh. `RefreshCache` is scheduled every
-15 minutes.
+cache so filtered analytics are always fresh.
 
-`RefreshCache` recomputes the global overview, distribution and performance
-entries directly, not through the cache. Project metrics come from one grouped
-query each (overview, lot distribution, revenue trend), and every resulting row
-is written by `SetCacheEntries`, which issues at most two upserts (one for
-project-scoped rows, one for global rows). The number of statements therefore
-does not grow with the project count.
+Caching is lazy: there is no scheduled pre-warm. The former
+`analytics_cache_refresh` job was removed because every UI consumer sends date
+filters (which bypass the cache), so it only computed rows nobody read.
+Unfiltered requests populate the cache on demand through `SetCache`/
+`SetCacheEntries`, which issue at most two upserts (one for project-scoped
+rows, one for global rows).

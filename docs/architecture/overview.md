@@ -148,12 +148,11 @@ cmd/api → handlers → services → repository → models
   stream them.
 - **Observability:** Rollbar captures panics and errors when configured; the
   worker exposes stats through `GET /api/v1/jobs/status` (admin only).
-- **Analytics refresh:** `AnalyticsService.RefreshCache` runs every 15 minutes.
-  It loads project identities once (`FindAllSummaries`) and computes global and
-  per-project metrics from a bounded set of aggregate queries
-  (`GetProjectOverviewMetrics`, `GetProjectLotDistributions`,
-  `GetRevenueTrendByProject`) instead of querying project by project. Cache
-  writes are single `ON CONFLICT` upserts.
+- **Analytics cache:** unfiltered analytics requests are cached in
+  `analytics_cache` with a 15-minute TTL and populated on demand; requests with
+  date or year filters bypass it. Cache writes are single `ON CONFLICT`
+  upserts. There is no scheduled refresh job (it was removed once every UI
+  consumer sent date filters).
 - **Overdue notifications:** `PaymentService.CheckOverduePayments` groups
   overdue payments by applicant user, so each user receives at most one
   `payment_overdue` notification per run. The daily reminder jobs use

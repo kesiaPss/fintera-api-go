@@ -12,15 +12,21 @@ import (
 	"gorm.io/gorm"
 )
 
-// fakeAnalyticsRepo implements only the methods used by the refresh path. The
-// embedded interface satisfies the rest of repository.AnalyticsRepository.
+// fakeAnalyticsRepo implements only the methods used by the analytics
+// services. The embedded interface satisfies the rest of
+// repository.AnalyticsRepository.
 type fakeAnalyticsRepo struct {
 	repository.AnalyticsRepository
-	calls     map[string]int
-	metrics   []models.ProjectOverviewMetrics
-	entries   []repository.AnalyticsCacheEntry
-	getCaches []cacheLookup
-	setCaches []cacheLookup
+	calls          map[string]int
+	revenue        float64
+	mixRows        []models.IncomeMixRow
+	reservations   int
+	distProjects   []models.ProjectLotDistribution
+	distProjectID  []*uint
+	distProjectRun int
+	entries        []repository.AnalyticsCacheEntry
+	getCaches      []cacheLookup
+	setCaches      []cacheLookup
 }
 
 type cacheLookup struct {
@@ -75,7 +81,7 @@ func (f *fakeAnalyticsRepo) CleanExpiredCache(context.Context) error {
 
 func (f *fakeAnalyticsRepo) GetTotalRevenue(context.Context, *uint, *time.Time, *time.Time) (float64, error) {
 	f.count("GetTotalRevenue")
-	return 0, nil
+	return f.revenue, nil
 }
 
 func (f *fakeAnalyticsRepo) GetActiveContractsCount(context.Context, *uint, *time.Time, *time.Time) (int, error) {
@@ -113,28 +119,25 @@ func (f *fakeAnalyticsRepo) GetSellerPerformance(context.Context, models.Analyti
 	return []models.SellerPerformance{{SellerID: 7, SellerName: "Ana Vendedor", TotalSales: 500000, ActiveContracts: 3}}, nil
 }
 
-func (f *fakeAnalyticsRepo) GetProjectOverviewMetrics(context.Context, *time.Time, *time.Time, *time.Time, *time.Time) ([]models.ProjectOverviewMetrics, error) {
-	f.count("GetProjectOverviewMetrics")
-	return f.metrics, nil
+func (f *fakeAnalyticsRepo) GetIncomeMixByType(context.Context, *uint, *time.Time, *time.Time) ([]models.IncomeMixRow, error) {
+	f.count("GetIncomeMixByType")
+	return f.mixRows, nil
 }
 
-func (f *fakeAnalyticsRepo) GetProjectLotDistributions(context.Context) (map[uint]*models.LotDistribution, error) {
-	f.count("GetProjectLotDistributions")
-	return map[uint]*models.LotDistribution{}, nil
+func (f *fakeAnalyticsRepo) GetReservationsCount(context.Context, *uint, *time.Time, *time.Time) (int, error) {
+	f.count("GetReservationsCount")
+	return f.reservations, nil
 }
 
-func (f *fakeAnalyticsRepo) GetRevenueTrendByProject(context.Context, string, *int) (map[uint][]models.RevenueTrendPoint, error) {
-	f.count("GetRevenueTrendByProject")
-	return map[uint][]models.RevenueTrendPoint{}, nil
+func (f *fakeAnalyticsRepo) GetLotDistributionByProject(_ context.Context, projectID *uint) ([]models.ProjectLotDistribution, error) {
+	f.count("GetLotDistributionByProject")
+	f.distProjectRun++
+	f.distProjectID = append(f.distProjectID, projectID)
+	return f.distProjects, nil
 }
 
 type fakeProjectRepo struct {
 	repository.ProjectRepository
-	projects []models.Project
-}
-
-func (f *fakeProjectRepo) FindAllSummaries(context.Context) ([]models.Project, error) {
-	return f.projects, nil
 }
 
 func TestGetPreviousPeriod(t *testing.T) {
@@ -177,102 +180,96 @@ func TestGetPreviousPeriod(t *testing.T) {
 	})
 }
 
-func TestBuildProjectOverviewComputesPreviousOccupancy(t *testing.T) {
-	metric := models.ProjectOverviewMetrics{
-		TotalLots:            10,
-		OccupiedLots:         5,
-		PreviousOccupiedLots: 2,
-		ComparisonRevenue:    1000,
-		PreviousRevenue:      500,
-	}
-
-	overview := buildProjectOverview(metric, nil)
-
-	assert.InDelta(t, 50.0, overview.OccupancyRate, 0.001)
-	assert.InDelta(t, 20.0, overview.PreviousOccupancyRate, 0.001)
-	assert.InDelta(t, 150.0, overview.OccupancyChangePercentage, 0.001)
-	assert.NotEqual(t, 100.0, overview.OccupancyChangePercentage)
-	assert.InDelta(t, 100.0, overview.RevenueChangePercentage, 0.001)
-	assert.NotNil(t, overview.RevenueTrend)
-	assert.Empty(t, overview.RevenueTrend)
-}
-
-func TestRefreshCacheUsesBoundedQueries(t *testing.T) {
-	run := func(projectCount int) map[string]int {
-		projects := make([]models.Project, projectCount)
-		for i := range projects {
-			projects[i] = models.Project{ID: uint(i + 1), Name: "Project"}
-		}
-
-		repo := newFakeAnalyticsRepo()
-		service := NewAnalyticsService(repo, &fakeProjectRepo{projects: projects}, nil, nil)
-
-		require.NoError(t, service.RefreshCache(context.Background()))
-		return repo.calls
-	}
-
-	oneProject := run(1)
-	manyProjects := run(10)
-
-	// Aggregate reads run once regardless of how many projects exist.
-	for _, call := range []string{
-		"GetProjectOverviewMetrics",
-		"GetProjectLotDistributions",
-		"GetRevenueTrendByProject",
-	} {
-		assert.Equal(t, 1, oneProject[call], "%s called once for one project", call)
-		assert.Equal(t, 1, manyProjects[call], "%s called once for many projects", call)
-	}
-
-	// The remaining reads are constant too, even if the global overview needs
-	// several of them.
-	for _, call := range []string{
-		"GetTotalRevenue",
-		"GetActiveContractsCount",
-		"GetAveragePayment",
-		"GetOccupancyRate",
-		"GetRevenueTrend",
-		"GetLotDistribution",
-		"GetProjectPerformance",
-	} {
-		assert.Equal(t, oneProject[call], manyProjects[call], "%s cost does not grow with projects", call)
-	}
-
-	// All cache rows are written by one batched call, so the write count does
-	// not grow with the project count either.
-	assert.Equal(t, 1, oneProject["SetCacheEntries"])
-	assert.Equal(t, 1, manyProjects["SetCacheEntries"])
-	assert.Zero(t, manyProjects["SetCache"])
-}
-
-func TestRefreshCacheWritesEveryProjectEvenWithoutActivity(t *testing.T) {
-	projects := []models.Project{{ID: 1, Name: "Active"}, {ID: 2, Name: "Empty"}}
+func TestComputeOverviewIncomeMixAndReservations(t *testing.T) {
 	repo := newFakeAnalyticsRepo()
-	repo.metrics = []models.ProjectOverviewMetrics{{ProjectID: 1, TotalLots: 4, OccupiedLots: 2}}
-	service := NewAnalyticsService(repo, &fakeProjectRepo{projects: projects}, nil, nil)
+	repo.revenue = 2500
+	repo.mixRows = []models.IncomeMixRow{
+		{PaymentType: models.PaymentTypeDownPayment, Amount: 500, Interest: 0},
+		{PaymentType: models.PaymentTypeInstallment, Amount: 1500, Interest: 100},
+		{PaymentType: models.PaymentTypeReservation, Amount: 300, Interest: 0},
+		{PaymentType: models.PaymentTypeAdvance, Amount: 200, Interest: 20},
+	}
+	repo.reservations = 7
+	service := NewAnalyticsService(repo, &fakeProjectRepo{}, nil, nil)
 
-	require.NoError(t, service.RefreshCache(context.Background()))
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	overview, err := service.GetOverview(context.Background(), models.AnalyticsFilters{StartDate: &start, EndDate: &end})
 
-	projectEntries := make(map[uint]map[string]bool)
-	globalKeys := make(map[string]bool)
-	for _, entry := range repo.entries {
-		if entry.ProjectID == nil {
-			globalKeys[entry.Key] = true
-			continue
-		}
-		if projectEntries[*entry.ProjectID] == nil {
-			projectEntries[*entry.ProjectID] = make(map[string]bool)
-		}
-		projectEntries[*entry.ProjectID][entry.Key] = true
+	require.NoError(t, err)
+	assert.Equal(t, 7, overview.ReservationsCount)
+	// Paid interest moves to its own bucket and is removed from the type that
+	// carries it: installments 1500-100, other (300)+(200-20).
+	assert.Equal(t, 500.0, overview.IncomeMix.DownPayment)
+	assert.Equal(t, 1400.0, overview.IncomeMix.Installments)
+	assert.Equal(t, 120.0, overview.IncomeMix.LateInterest)
+	assert.Equal(t, 480.0, overview.IncomeMix.Other)
+	// The mix reconciles with the headline total: same rows, same window.
+	assert.InDelta(t, overview.TotalRevenue,
+		overview.IncomeMix.DownPayment+overview.IncomeMix.Installments+overview.IncomeMix.LateInterest+overview.IncomeMix.Other,
+		0.001)
+	assert.Equal(t, 2500.0, overview.TotalRevenue)
+
+	// The window and project scope reach the aggregate queries.
+	assert.Equal(t, 1, repo.calls["GetIncomeMixByType"])
+	assert.Equal(t, 1, repo.calls["GetReservationsCount"])
+}
+
+func TestComputeOverviewEmptyWindowYieldsZeros(t *testing.T) {
+	repo := newFakeAnalyticsRepo()
+	service := NewAnalyticsService(repo, &fakeProjectRepo{}, nil, nil)
+
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	overview, err := service.GetOverview(context.Background(), models.AnalyticsFilters{StartDate: &start, EndDate: &end})
+
+	require.NoError(t, err)
+	assert.Zero(t, overview.ReservationsCount)
+	assert.Equal(t, models.IncomeMix{}, overview.IncomeMix)
+}
+
+func TestGetDistributionCarriesProjectRowsAndRespectsFilter(t *testing.T) {
+	repo := newFakeAnalyticsRepo()
+	repo.distProjects = []models.ProjectLotDistribution{
+		{ProjectID: 4, ProjectName: "Altos", Available: 2, Reserved: 1, Financed: 3, FullyPaid: 1, Total: 7},
+	}
+	service := NewAnalyticsService(repo, &fakeProjectRepo{}, nil, nil)
+
+	projectID := uint(4)
+	dist, err := service.GetDistribution(context.Background(), &projectID)
+
+	require.NoError(t, err)
+	require.Len(t, dist.Projects, 1)
+	assert.Equal(t, uint(4), dist.Projects[0].ProjectID)
+	assert.Equal(t, "Altos", dist.Projects[0].ProjectName)
+	assert.Equal(t, 7, dist.Projects[0].Total)
+
+	// The project filter is forwarded, so a scoped request yields exactly that
+	// project's entry.
+	require.Len(t, repo.distProjectID, 1)
+	require.NotNil(t, repo.distProjectID[0])
+	assert.Equal(t, projectID, *repo.distProjectID[0])
+}
+
+func TestIncomeMixFromRowsSumsExactlyToTotal(t *testing.T) {
+	rows := []models.IncomeMixRow{
+		{PaymentType: models.PaymentTypeDownPayment, Amount: 1000.55, Interest: 0.05},
+		{PaymentType: models.PaymentTypeInstallment, Amount: 2000.10, Interest: 100.10},
+		{PaymentType: models.PaymentTypeFull, Amount: 3000.00, Interest: 0},
+		{PaymentType: "unknown_type", Amount: 40.00, Interest: 5.00},
 	}
 
-	for _, project := range projects {
-		assert.True(t, projectEntries[project.ID]["analytics_overview"], "overview cached for project %d", project.ID)
-		assert.True(t, projectEntries[project.ID]["analytics_distribution"], "distribution cached for project %d", project.ID)
-	}
-	assert.True(t, globalKeys["analytics_overview"])
-	assert.True(t, globalKeys["analytics_distribution"])
-	assert.True(t, globalKeys["analytics_performance"])
+	mix := incomeMixFromRows(rows)
+
+	assert.InDelta(t, 1000.50, mix.DownPayment, 1e-9)
+	assert.InDelta(t, 1900.00, mix.Installments, 1e-9)
+	assert.InDelta(t, 105.15, mix.LateInterest, 1e-9)
+	assert.InDelta(t, 3035.00, mix.Other, 1e-9)
+	// Every collected cent lands in exactly one bucket, so the four values sum
+	// to the collected total (1000.55+2000.10+3000+40).
+	assert.InDelta(t, 6040.65, mix.DownPayment+mix.Installments+mix.LateInterest+mix.Other, 1e-9)
+
+	assert.Equal(t, models.IncomeMix{}, incomeMixFromRows(nil))
 }
 
 func TestGetSellerPerformanceCacheKeyedPerProject(t *testing.T) {

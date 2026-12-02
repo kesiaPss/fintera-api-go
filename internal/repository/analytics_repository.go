@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,15 +36,11 @@ type AnalyticsRepository interface {
 	GetOccupancyRate(ctx context.Context, projectID *uint, endDate *time.Time) (float64, error)
 	GetRevenueTrend(ctx context.Context, projectID *uint, timeframe string, year *int) ([]models.RevenueTrendPoint, error)
 	GetLotDistribution(ctx context.Context, projectID *uint) (*models.LotDistribution, error)
+	GetLotDistributionByProject(ctx context.Context, projectID *uint) ([]models.ProjectLotDistribution, error)
+	GetIncomeMixByType(ctx context.Context, projectID *uint, startDate, endDate *time.Time) ([]models.IncomeMixRow, error)
+	GetReservationsCount(ctx context.Context, projectID *uint, startDate, endDate *time.Time) (int, error)
 	GetProjectPerformance(ctx context.Context, filters models.AnalyticsFilters) ([]models.ProjectPerformance, error)
 	GetSellerPerformance(ctx context.Context, filters models.AnalyticsFilters) ([]models.SellerPerformance, error)
-
-	// Batched refresh helpers: one aggregate query covers every project so the
-	// scheduled job cost does not grow with the number of projects.
-	GetProjectOverviewMetrics(ctx context.Context, curStart, curEnd, prevStart, prevEnd *time.Time) ([]models.ProjectOverviewMetrics, error)
-	GetProjectLotDistributions(ctx context.Context) (map[uint]*models.LotDistribution, error)
-	GetRevenueTrendByProject(ctx context.Context, timeframe string, year *int) (map[uint][]models.RevenueTrendPoint, error)
-	GetWeeklyPerformanceByProject(ctx context.Context) (map[uint][]float64, error)
 
 	// Report aggregations. Each method accepts optional project, seller and
 	// period filters and returns zero values (never null scan errors) for empty
@@ -231,6 +227,59 @@ func (r *analyticsRepository) GetAveragePayment(ctx context.Context, projectID *
 
 	err := query.Scan(&avg).Error
 	return avg, err
+}
+
+// GetIncomeMixByType aggregates the collected money of the window per payment
+// type. It uses the same paid-status and payment_date predicates as
+// GetTotalRevenue so the income mix buckets always sum to total_revenue.
+func (r *analyticsRepository) GetIncomeMixByType(ctx context.Context, projectID *uint, startDate, endDate *time.Time) ([]models.IncomeMixRow, error) {
+	rows := []models.IncomeMixRow{}
+
+	query := r.db.WithContext(ctx).Table("payments").
+		Select("payments.payment_type AS payment_type, COALESCE(SUM(payments.paid_amount), 0) AS amount, COALESCE(SUM(payments.interest_amount), 0) AS interest").
+		Where("payments.status = ?", models.PaymentStatusPaid)
+
+	if projectID != nil {
+		query = query.Joins("JOIN contracts ON contracts.id = payments.contract_id").
+			Joins("JOIN lots ON lots.id = contracts.lot_id").
+			Where("lots.project_id = ?", *projectID)
+	}
+	if startDate != nil {
+		query = query.Where("payments.payment_date >= ?", *startDate)
+	}
+	if endDate != nil {
+		query = query.Where("payments.payment_date <= ?", *endDate)
+	}
+
+	query = query.Group("payments.payment_type").Order("payments.payment_type ASC")
+
+	err := query.Scan(&rows).Error
+	return rows, err
+}
+
+// GetReservationsCount counts the distinct contracts whose reservation payment
+// was created inside the window, mirroring how a reservation is modeled. The
+// project scope runs through contracts -> lots.
+func (r *analyticsRepository) GetReservationsCount(ctx context.Context, projectID *uint, startDate, endDate *time.Time) (int, error) {
+	var count int64
+	query := r.db.WithContext(ctx).Table("payments").
+		Select("COUNT(DISTINCT payments.contract_id)").
+		Where("payments.payment_type = ?", models.PaymentTypeReservation)
+
+	if projectID != nil {
+		query = query.Joins("JOIN contracts ON contracts.id = payments.contract_id").
+			Joins("JOIN lots ON lots.id = contracts.lot_id").
+			Where("lots.project_id = ?", *projectID)
+	}
+	if startDate != nil {
+		query = query.Where("payments.created_at >= ?", *startDate)
+	}
+	if endDate != nil {
+		query = query.Where("payments.created_at <= ?", *endDate)
+	}
+
+	err := query.Scan(&count).Error
+	return int(count), err
 }
 
 func (r *analyticsRepository) GetOccupancyRate(ctx context.Context, projectID *uint, endDate *time.Time) (float64, error) {
@@ -421,264 +470,80 @@ func (r *analyticsRepository) GetLotDistribution(ctx context.Context, projectID 
 	return &dist, nil
 }
 
-// GetProjectLotDistributions returns the lot distribution for every project in
-// one grouped query. Projects without lots are present with zero totals.
-func (r *analyticsRepository) GetProjectLotDistributions(ctx context.Context) (map[uint]*models.LotDistribution, error) {
-	rows := []struct {
-		ProjectID uint
-		Status    string
-		Count     int
-	}{}
-
-	err := r.db.WithContext(ctx).Table("projects").
-		Select("projects.id AS project_id, COALESCE(lots.status, '') AS status, COUNT(lots.id) AS count").
-		Joins("LEFT JOIN lots ON lots.project_id = projects.id").
-		Group("projects.id, lots.status").
-		Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-
-	result := make(map[uint]*models.LotDistribution, len(rows))
-	for _, row := range rows {
-		dist, ok := result[row.ProjectID]
-		if !ok {
-			dist = &models.LotDistribution{}
-			result[row.ProjectID] = dist
-		}
-		dist.TotalLots += row.Count
-		switch row.Status {
-		case models.LotStatusAvailable:
-			dist.Available += row.Count
-		case models.LotStatusReserved:
-			dist.Reserved += row.Count
-		case models.LotStatusFinanced:
-			dist.Financed += row.Count
-		case models.LotStatusFullyPaid:
-			dist.FullyPaid += row.Count
-		}
-	}
-
-	for _, dist := range result {
-		applyLotPercentages(dist)
-	}
-	return result, nil
-}
-
-// applyLotPercentages fills the derived percentages of a distribution.
-func applyLotPercentages(dist *models.LotDistribution) {
-	if dist.TotalLots == 0 {
-		return
-	}
-	total := float64(dist.TotalLots)
-	dist.AvailablePercentage = (float64(dist.Available) / total) * 100
-	dist.ReservedPercentage = (float64(dist.Reserved) / total) * 100
-	dist.FinancedPercentage = (float64(dist.Financed) / total) * 100
-	dist.FullyPaidPercentage = (float64(dist.FullyPaid) / total) * 100
-}
-
-// GetProjectOverviewMetrics aggregates the current and previous overview
-// metrics for every project in one statement, so the refresh job no longer
-// queries project by project.
-func (r *analyticsRepository) GetProjectOverviewMetrics(ctx context.Context, curStart, curEnd, prevStart, prevEnd *time.Time) ([]models.ProjectOverviewMetrics, error) {
-	if curStart == nil || curEnd == nil || prevStart == nil || prevEnd == nil {
-		return nil, fmt.Errorf("comparison periods are required")
-	}
-
-	const query = `
-SELECT p.id AS project_id,
-       COALESCE((SELECT SUM(pay.paid_amount) FROM payments pay
-                 JOIN contracts c ON c.id = pay.contract_id
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE pay.status = ? AND l.project_id = p.id), 0) AS total_revenue,
-       COALESCE((SELECT COUNT(*) FROM contracts c
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE c.status = ? AND c.active = true AND l.project_id = p.id), 0) AS active_contracts,
-       COALESCE((SELECT AVG(pay.paid_amount) FROM payments pay
-                 JOIN contracts c ON c.id = pay.contract_id
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE pay.status = ? AND l.project_id = p.id), 0) AS average_payment,
-       COALESCE((SELECT COUNT(*) FROM lots l WHERE l.project_id = p.id), 0) AS total_lots,
-       COALESCE((SELECT COUNT(*) FROM lots l WHERE l.project_id = p.id AND l.status IN ?), 0) AS occupied_lots,
-       COALESCE((SELECT SUM(pay.paid_amount) FROM payments pay
-                 JOIN contracts c ON c.id = pay.contract_id
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE pay.status = ? AND l.project_id = p.id
-                   AND pay.payment_date >= ? AND pay.payment_date <= ?), 0) AS previous_revenue,
-       COALESCE((SELECT COUNT(*) FROM contracts c
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE c.status = ? AND c.active = true AND l.project_id = p.id
-                   AND c.approved_at >= ? AND c.approved_at <= ?), 0) AS previous_contracts,
-       COALESCE((SELECT AVG(pay.paid_amount) FROM payments pay
-                 JOIN contracts c ON c.id = pay.contract_id
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE pay.status = ? AND l.project_id = p.id
-                   AND pay.payment_date >= ? AND pay.payment_date <= ?), 0) AS previous_average_payment,
-       COALESCE((SELECT COUNT(DISTINCT c.lot_id) FROM contracts c
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE c.status IN ? AND l.project_id = p.id
-                   AND c.approved_at IS NOT NULL AND c.approved_at <= ?
-                   AND (c.closed_at IS NULL OR c.closed_at > ?)), 0) AS previous_occupied_lots,
-       COALESCE((SELECT SUM(pay.paid_amount) FROM payments pay
-                 JOIN contracts c ON c.id = pay.contract_id
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE pay.status = ? AND l.project_id = p.id
-                   AND pay.payment_date >= ? AND pay.payment_date <= ?), 0) AS comparison_revenue,
-       COALESCE((SELECT COUNT(*) FROM contracts c
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE c.status = ? AND c.active = true AND l.project_id = p.id
-                   AND c.approved_at >= ? AND c.approved_at <= ?), 0) AS comparison_contracts,
-       COALESCE((SELECT AVG(pay.paid_amount) FROM payments pay
-                 JOIN contracts c ON c.id = pay.contract_id
-                 JOIN lots l ON l.id = c.lot_id
-                 WHERE pay.status = ? AND l.project_id = p.id
-                   AND pay.payment_date >= ? AND pay.payment_date <= ?), 0) AS comparison_avg_payment
-FROM projects p
-ORDER BY p.id`
-
-	occupiedStatuses := []string{
-		models.LotStatusReserved,
-		models.LotStatusFinanced,
-		models.LotStatusFullyPaid,
-	}
-	portfolioStatuses := []string{
-		models.ContractStatusApproved,
-		models.ContractStatusClosed,
-	}
-
-	var rows []models.ProjectOverviewMetrics
-	err := r.db.WithContext(ctx).Raw(query,
-		models.PaymentStatusPaid,
-		models.ContractStatusApproved,
-		models.PaymentStatusPaid,
-		occupiedStatuses,
-		models.PaymentStatusPaid, *prevStart, *prevEnd,
-		models.ContractStatusApproved, *prevStart, *prevEnd,
-		models.PaymentStatusPaid, *prevStart, *prevEnd,
-		portfolioStatuses, *prevEnd, *prevEnd,
-		models.PaymentStatusPaid, *curStart, *curEnd,
-		models.ContractStatusApproved, *curStart, *curEnd,
-		models.PaymentStatusPaid, *curStart, *curEnd,
-	).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-// GetWeeklyPerformanceByProject returns the paid collections of the last four
-// weeks per project, in chronological order. Projects without collections are
-// absent so callers can omit the series instead of fabricating one.
-func (r *analyticsRepository) GetWeeklyPerformanceByProject(ctx context.Context) (map[uint][]float64, error) {
-	since := time.Now().AddDate(0, 0, -28)
-
-	rows := []struct {
-		ProjectID uint
-		Week      time.Time
-		Total     float64
-	}{}
-
-	err := r.db.WithContext(ctx).Table("payments").
-		Select("lots.project_id AS project_id, DATE_TRUNC('week', payments.payment_date) AS week, COALESCE(SUM(payments.paid_amount), 0) AS total").
-		Joins("JOIN contracts ON contracts.id = payments.contract_id").
-		Joins("JOIN lots ON lots.id = contracts.lot_id").
-		Where("payments.status = ?", models.PaymentStatusPaid).
-		Where("payments.payment_date >= ?", since).
-		Group("lots.project_id, DATE_TRUNC('week', payments.payment_date)").
-		Order("lots.project_id ASC, week ASC").
-		Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-
-	result := make(map[uint][]float64)
-	for _, row := range rows {
-		result[row.ProjectID] = append(result[row.ProjectID], row.Total)
-	}
-	return result, nil
-}
-
-// GetRevenueTrendByProject computes the revenue trend for every project with
-// two bounded queries (paid and pending) and merges them per project.
-func (r *analyticsRepository) GetRevenueTrendByProject(ctx context.Context, timeframe string, year *int) (map[uint][]models.RevenueTrendPoint, error) {
-	startDate, endDate := trendRange(timeframe, year)
-
-	type projectTrendRow struct {
-		ProjectID uint
-		Month     time.Time
-		Label     string
-		Total     float64
-	}
-
-	run := func(column, status, amountColumn string) ([]projectTrendRow, error) {
-		query := r.db.WithContext(ctx).Table("payments").
-			Select("lots.project_id AS project_id, DATE_TRUNC('month', payments."+column+") AS month, TO_CHAR(payments."+column+", 'Mon') AS label, COALESCE(SUM(payments."+amountColumn+"), 0) AS total").
-			Joins("JOIN contracts ON contracts.id = payments.contract_id").
-			Joins("JOIN lots ON lots.id = contracts.lot_id").
-			Where("payments.status = ?", status).
-			Where("payments."+column+" >= ?", startDate).
-			Where("payments."+column+" <= ?", endDate).
-			Group("lots.project_id, DATE_TRUNC('month', payments." + column + "), TO_CHAR(payments." + column + ", 'Mon')").
-			Order("lots.project_id ASC, month ASC")
-		var rows []projectTrendRow
-		err := query.Scan(&rows).Error
-		return rows, err
-	}
-
-	realRows, err := run("payment_date", models.PaymentStatusPaid, "paid_amount")
-	if err != nil {
-		return nil, err
-	}
-	projectedRows, err := run("due_date", models.PaymentStatusPending, "amount")
-	if err != nil {
-		return nil, err
-	}
-
-	realByProject := make(map[uint][]revenueTrendRow)
-	for _, row := range realRows {
-		realByProject[row.ProjectID] = append(realByProject[row.ProjectID], revenueTrendRow{
-			Month: row.Month,
-			Label: row.Label,
-			Total: row.Total,
-		})
-	}
-	projectedByProject := make(map[uint][]revenueTrendRow)
-	for _, row := range projectedRows {
-		projectedByProject[row.ProjectID] = append(projectedByProject[row.ProjectID], revenueTrendRow{
-			Month: row.Month,
-			Label: row.Label,
-			Total: row.Total,
-		})
-	}
-
-	projectIDs := make(map[uint]struct{}, len(realByProject)+len(projectedByProject))
-	for id := range realByProject {
-		projectIDs[id] = struct{}{}
-	}
-	for id := range projectedByProject {
-		projectIDs[id] = struct{}{}
-	}
-
-	result := make(map[uint][]models.RevenueTrendPoint, len(projectIDs))
-	for id := range projectIDs {
-		result[id] = mergeRevenueTrend(realByProject[id], projectedByProject[id])
-	}
-	return result, nil
-}
-
-func (r *analyticsRepository) GetProjectPerformance(ctx context.Context, filters models.AnalyticsFilters) ([]models.ProjectPerformance, error) {
+// GetLotDistributionByProject returns the lot status counts per project. The
+// predicates mirror GetLotDistribution (all lots of each project, no status
+// filter), so summing the rows reconciles with the global distribution.
+func (r *analyticsRepository) GetLotDistributionByProject(ctx context.Context, projectID *uint) ([]models.ProjectLotDistribution, error) {
 	rows := []struct {
 		ProjectID   uint
 		ProjectName string
-		TotalLots   int
-		SoldLots    int
+		Total       int
+		Available   int
+		Reserved    int
+		Financed    int
+		FullyPaid   int
 	}{}
 
 	query := r.db.WithContext(ctx).Table("projects").
-		Select("projects.id AS project_id, projects.name AS project_name, COUNT(lots.id) AS total_lots, "+
-			"COALESCE(SUM(CASE WHEN lots.status IN ? THEN 1 ELSE 0 END), 0) AS sold_lots",
-			[]string{models.LotStatusFinanced, models.LotStatusFullyPaid}).
+		Select("projects.id AS project_id, projects.name AS project_name, COUNT(lots.id) AS total, "+
+			"COALESCE(SUM(CASE WHEN lots.status = ? THEN 1 ELSE 0 END), 0) AS available, "+
+			"COALESCE(SUM(CASE WHEN lots.status = ? THEN 1 ELSE 0 END), 0) AS reserved, "+
+			"COALESCE(SUM(CASE WHEN lots.status = ? THEN 1 ELSE 0 END), 0) AS financed, "+
+			"COALESCE(SUM(CASE WHEN lots.status = ? THEN 1 ELSE 0 END), 0) AS fully_paid",
+			models.LotStatusAvailable, models.LotStatusReserved, models.LotStatusFinanced, models.LotStatusFullyPaid).
 		Joins("LEFT JOIN lots ON lots.project_id = projects.id").
+		Group("projects.id, projects.name").
+		Order("projects.id ASC")
+	if projectID != nil {
+		query = query.Where("projects.id = ?", *projectID)
+	}
+
+	if err := query.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	distributions := make([]models.ProjectLotDistribution, 0, len(rows))
+	for _, row := range rows {
+		distributions = append(distributions, models.ProjectLotDistribution{
+			ProjectID:   row.ProjectID,
+			ProjectName: row.ProjectName,
+			Available:   row.Available,
+			Reserved:    row.Reserved,
+			Financed:    row.Financed,
+			FullyPaid:   row.FullyPaid,
+			Total:       row.Total,
+		})
+	}
+	return distributions, nil
+}
+
+// GetProjectPerformance compares the amount contracted in the requested window
+// with the same window one year back, per project. A contract is contracted
+// when its status is approved or closed, and it counts by approved_at; the end
+// bound is made exclusive (+1 day) so a date-only end_date covers its whole
+// last day, mirroring GetSellerPerformance. Without dates both windows
+// coincide, which yields a neutral zero growth. Every project keeps one entry,
+// ordered by id.
+func (r *analyticsRepository) GetProjectPerformance(ctx context.Context, filters models.AnalyticsFilters) ([]models.ProjectPerformance, error) {
+	rows := []struct {
+		ProjectID      uint
+		ProjectName    string
+		CurrentAmount  float64
+		PreviousAmount float64
+	}{}
+
+	currentCond, currentArgs := approvedWindowCondition(filters.StartDate, filters.EndDate, 0)
+	previousCond, previousArgs := approvedWindowCondition(filters.StartDate, filters.EndDate, 1)
+	args := append(append([]interface{}{}, currentArgs...), previousArgs...)
+
+	query := r.db.WithContext(ctx).Table("projects").
+		Select("projects.id AS project_id, projects.name AS project_name, "+
+			"COALESCE(SUM(CASE WHEN "+currentCond+" THEN COALESCE(contracts.amount, 0) ELSE 0 END), 0) AS current_amount, "+
+			"COALESCE(SUM(CASE WHEN "+previousCond+" THEN COALESCE(contracts.amount, 0) ELSE 0 END), 0) AS previous_amount",
+			args...).
+		Joins("LEFT JOIN lots ON lots.project_id = projects.id").
+		Joins("LEFT JOIN contracts ON contracts.lot_id = lots.id AND contracts.status IN ?",
+			[]string{models.ContractStatusApproved, models.ContractStatusClosed}).
 		Group("projects.id, projects.name").
 		Order("projects.id ASC")
 	if filters.ProjectID != nil {
@@ -689,27 +554,44 @@ func (r *analyticsRepository) GetProjectPerformance(ctx context.Context, filters
 		return nil, err
 	}
 
-	weekly, err := r.GetWeeklyPerformanceByProject(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	performance := make([]models.ProjectPerformance, 0, len(rows))
 	for _, row := range rows {
+		// An empty previous window is a missing baseline, not a 100% jump:
+		// growth stays 0 and the flag tells clients to render a neutral state.
 		growth := 0.0
-		if row.TotalLots > 0 {
-			growth = (float64(row.SoldLots) / float64(row.TotalLots)) * 100
+		hasPrevious := row.PreviousAmount != 0
+		if hasPrevious {
+			growth = math.Round((row.CurrentAmount-row.PreviousAmount)/row.PreviousAmount*1000) / 10
 		}
 
 		performance = append(performance, models.ProjectPerformance{
 			ProjectID:         strconv.FormatUint(uint64(row.ProjectID), 10),
 			ProjectName:       row.ProjectName,
 			GrowthPercentage:  growth,
-			WeeklyPerformance: weekly[row.ProjectID],
+			CurrentAmount:     row.CurrentAmount,
+			PreviousAmount:    row.PreviousAmount,
+			HasPreviousPeriod: hasPrevious,
 		})
 	}
 
 	return performance, nil
+}
+
+// approvedWindowCondition builds the CASE predicate selecting contracts
+// approved inside the requested window shifted yearsBack years. The column is
+// always a hard-coded identifier, never user input.
+func approvedWindowCondition(start, end *time.Time, yearsBack int) (string, []interface{}) {
+	parts := []string{"contracts.approved_at IS NOT NULL"}
+	args := make([]interface{}, 0, 2)
+	if start != nil {
+		parts = append(parts, "contracts.approved_at >= ?")
+		args = append(args, start.AddDate(-yearsBack, 0, 0))
+	}
+	if end != nil {
+		parts = append(parts, "contracts.approved_at < ?")
+		args = append(args, end.AddDate(0, 0, 1).AddDate(-yearsBack, 0, 0))
+	}
+	return strings.Join(parts, " AND "), args
 }
 
 // GetSellerPerformance attributes each valid sale approved in the period to

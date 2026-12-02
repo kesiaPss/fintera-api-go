@@ -1295,10 +1295,49 @@ definitions:
       total:
         type: integer
     type: object
+  repository.OverdueAging:
+    properties:
+      days_30:
+        $ref: '#/definitions/repository.OverdueAgingBucket'
+      days_60:
+        $ref: '#/definitions/repository.OverdueAgingBucket'
+      days_90_plus:
+        $ref: '#/definitions/repository.OverdueAgingBucket'
+    type: object
+  repository.OverdueAgingBucket:
+    properties:
+      amount:
+        type: number
+      clients:
+        type: integer
+      installments:
+        type: integer
+    type: object
+  repository.OverdueStats:
+    properties:
+      aging:
+        $ref: '#/definitions/repository.OverdueAging'
+      previous_month_total:
+        description: |-
+          PreviousMonthTotal is the overdue capital as of the end of the previous
+          calendar month, the source of the month-over-month delta.
+        type: number
+      top_clients:
+        $ref: '#/definitions/repository.OverdueTopClients'
+    type: object
+  repository.OverdueTopClients:
+    properties:
+      count:
+        type: integer
+      share:
+        type: number
+    type: object
   repository.PaymentStats:
     properties:
       collected_this_month:
         type: number
+      overdue:
+        $ref: '#/definitions/repository.OverdueStats'
       overdue_clients:
         type: integer
       overdue_count:

@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -818,14 +820,59 @@ func (r *contractRepository) HasActiveContracts(ctx context.Context, userID uint
 
 // PaymentStats holds monthly payment statistics
 type PaymentStats struct {
-	PendingThisMonth   float64 `json:"pending_this_month"`
-	CollectedThisMonth float64 `json:"collected_this_month"`
-	TotalOverdue       float64 `json:"total_overdue"`
-	TotalCount         int64   `json:"total_count"`
-	PendingCount       int64   `json:"pending_count"`
-	OverdueCount       int64   `json:"overdue_count"`
-	PaidCount          int64   `json:"paid_count"`
-	OverdueClients     int64   `json:"overdue_clients"`
+	PendingThisMonth   float64       `json:"pending_this_month"`
+	CollectedThisMonth float64       `json:"collected_this_month"`
+	TotalOverdue       float64       `json:"total_overdue"`
+	TotalCount         int64         `json:"total_count"`
+	PendingCount       int64         `json:"pending_count"`
+	OverdueCount       int64         `json:"overdue_count"`
+	PaidCount          int64         `json:"paid_count"`
+	OverdueClients     int64         `json:"overdue_clients"`
+	Overdue            *OverdueStats `json:"overdue"`
+}
+
+// OverdueStats breaks the overdue balance into the aging, trend and
+// concentration data of the analytics mora panel.
+type OverdueStats struct {
+	Aging OverdueAging `json:"aging"`
+	// PreviousMonthTotal is the overdue capital as of the end of the previous
+	// calendar month, the source of the month-over-month delta.
+	PreviousMonthTotal float64           `json:"previous_month_total"`
+	TopClients         OverdueTopClients `json:"top_clients"`
+}
+
+// OverdueAging holds the three aging buckets. Days60 counts payments 31-60
+// days past due and Days90Plus folds the 61-90 and 90+ export buckets
+// together, per the panel's three-bucket layout.
+type OverdueAging struct {
+	Days30     OverdueAgingBucket `json:"days_30"`
+	Days60     OverdueAgingBucket `json:"days_60"`
+	Days90Plus OverdueAgingBucket `json:"days_90_plus"`
+}
+
+// OverdueAgingBucket is one aging bucket on the capital basis, so the three
+// amounts sum to total_overdue.
+type OverdueAgingBucket struct {
+	Amount       float64 `json:"amount"`
+	Installments int64   `json:"installments"`
+	Clients      int64   `json:"clients"`
+}
+
+// OverdueTopClients reports how concentrated the overdue balance is: Count is
+// min(3, clients with overdue debt) and Share the percentage of the total held
+// by those clients.
+type OverdueTopClients struct {
+	Count int     `json:"count"`
+	Share float64 `json:"share"`
+}
+
+// overdueAgingRow is one pending overdue payment with the client it belongs
+// to. The aging panel is aggregated from these rows in Go so the day maths
+// matches the overdue export's business calendar.
+type overdueAgingRow struct {
+	Amount          float64
+	DueDate         time.Time
+	ApplicantUserID uint
 }
 
 // PaymentRepository defines the interface for payment data access
@@ -1493,7 +1540,105 @@ func (r *paymentRepository) GetMonthlyStats(ctx context.Context) (*PaymentStats,
 		return nil, err
 	}
 
+	// 7. Aging rows: the same pending-overdue predicate as TotalOverdue, so
+	// the bucket amounts reconcile with the headline total by construction.
+	var agingRows []overdueAgingRow
+	if err := r.db.WithContext(ctx).
+		Model(&models.Payment{}).
+		Select("payments.amount, payments.due_date, contracts.applicant_user_id").
+		Joins("JOIN contracts ON contracts.id = payments.contract_id").
+		Where("payments.status = ? AND payments.due_date < CURRENT_DATE", models.PaymentStatusPending).
+		Scan(&agingRows).Error; err != nil {
+		return nil, err
+	}
+
+	// 8. Overdue capital as of the end of the previous calendar month
+	// (cutoff = start of the current month). Chosen definition: a payment was
+	// overdue back then when its due date predates the cutoff and it was not
+	// settled by then, i.e. it is still pending today or was only paid on or
+	// after the cutoff. Cancelled and rejected rows never count, matching the
+	// pending-only basis of TotalOverdue.
+	var previousMonthTotal float64
+	if err := r.db.WithContext(ctx).
+		Model(&models.Payment{}).
+		Select("COALESCE(SUM(payments.amount), 0)").
+		Where("payments.due_date < date_trunc('month', CURRENT_DATE)").
+		Where("payments.status = ? OR (payments.status = ? AND (payments.payment_date IS NULL OR payments.payment_date >= date_trunc('month', CURRENT_DATE)))",
+			models.PaymentStatusPending, models.PaymentStatusPaid).
+		Scan(&previousMonthTotal).Error; err != nil {
+		return nil, err
+	}
+
+	stats.Overdue = buildOverdueStats(agingRows, stats.TotalOverdue, previousMonthTotal, time.Now())
+
 	return stats, nil
+}
+
+// buildOverdueStats aggregates the aging buckets, the previous-month total and
+// the top-client concentration from the overdue rows. Day classification uses
+// models.AgingBucketIndex, shared with the overdue export, whose 61-90 and 90+
+// buckets are folded here into days_90_plus.
+func buildOverdueStats(rows []overdueAgingRow, totalOverdue, previousMonthTotal float64, now time.Time) *OverdueStats {
+	stats := &OverdueStats{PreviousMonthTotal: previousMonthTotal}
+
+	buckets := [3]struct {
+		out     *OverdueAgingBucket
+		clients map[uint]struct{}
+	}{
+		{out: &stats.Aging.Days30, clients: map[uint]struct{}{}},
+		{out: &stats.Aging.Days60, clients: map[uint]struct{}{}},
+		{out: &stats.Aging.Days90Plus, clients: map[uint]struct{}{}},
+	}
+	clientTotals := make(map[uint]float64)
+
+	for _, row := range rows {
+		days := models.BusinessDayDiff(row.DueDate, now)
+		if days < 1 {
+			days = 1
+		}
+		index := 2
+		switch models.AgingBucketIndex(days) {
+		case models.AgingBucketOneToThirty:
+			index = 0
+		case models.AgingBucketThirtyOneToSixty:
+			index = 1
+		}
+		bucket := buckets[index].out
+		bucket.Amount += row.Amount
+		bucket.Installments++
+		buckets[index].clients[row.ApplicantUserID] = struct{}{}
+		clientTotals[row.ApplicantUserID] += row.Amount
+	}
+	for i := range buckets {
+		buckets[i].out.Clients = int64(len(buckets[i].clients))
+	}
+
+	type clientBalance struct {
+		id     uint
+		amount float64
+	}
+	balances := make([]clientBalance, 0, len(clientTotals))
+	for id, amount := range clientTotals {
+		balances = append(balances, clientBalance{id: id, amount: amount})
+	}
+	sort.Slice(balances, func(i, j int) bool {
+		if balances[i].amount != balances[j].amount {
+			return balances[i].amount > balances[j].amount
+		}
+		return balances[i].id < balances[j].id
+	})
+
+	count := min(3, len(balances))
+	var top float64
+	for _, balance := range balances[:count] {
+		top += balance.amount
+	}
+	stats.TopClients = OverdueTopClients{Count: count}
+	if totalOverdue > 0 {
+		stats.TopClients.Share = math.Round(top/totalOverdue*1000) / 10
+	}
+
+	return stats
 }
 
 func (r *paymentRepository) FindByUserID(ctx context.Context, userID uint) ([]models.Payment, error) {
@@ -1541,7 +1686,6 @@ type ProjectRepository interface {
 	Delete(ctx context.Context, id uint) error
 	List(ctx context.Context, query *ListQuery) ([]models.Project, int64, error)
 	FindAll(ctx context.Context) ([]models.Project, error)
-	FindAllSummaries(ctx context.Context) ([]models.Project, error)
 }
 
 type projectRepository struct {
@@ -1708,14 +1852,6 @@ func (r *projectRepository) List(ctx context.Context, query *ListQuery) ([]model
 func (r *projectRepository) FindAll(ctx context.Context) ([]models.Project, error) {
 	var projects []models.Project
 	err := r.db.WithContext(ctx).Find(&projects).Error
-	return projects, err
-}
-
-// FindAllSummaries returns only the identity of each project. Background jobs
-// use it to avoid loading every column of the projects table.
-func (r *projectRepository) FindAllSummaries(ctx context.Context) ([]models.Project, error) {
-	var projects []models.Project
-	err := r.db.WithContext(ctx).Select("id, name").Find(&projects).Error
 	return projects, err
 }
 

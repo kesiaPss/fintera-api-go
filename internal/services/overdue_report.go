@@ -127,14 +127,15 @@ func (s *ReportExportService) BuildOverdueReport(ctx context.Context, filters Re
 
 // overdueBucketForDays maps days past due to an aging bucket. Boundaries are
 // inclusive: 30 -> 1-30, 31 -> 31-60, 60 -> 31-60, 61 -> 61-90, 90 -> 61-90
-// and 91 -> 90+.
+// and 91 -> 90+. The boundaries live in models.AgingBucketIndex so the
+// payments stats aging panel classifies the same payment identically.
 func overdueBucketForDays(days int) string {
-	switch {
-	case days <= 30:
+	switch models.AgingBucketIndex(days) {
+	case models.AgingBucketOneToThirty:
 		return AgingBucket1To30
-	case days <= 60:
+	case models.AgingBucketThirtyOneToSixty:
 		return AgingBucket31To60
-	case days <= 90:
+	case models.AgingBucketSixtyOneToNinety:
 		return AgingBucket61To90
 	default:
 		return AgingBucket90Plus

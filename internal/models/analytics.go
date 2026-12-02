@@ -50,8 +50,28 @@ type AnalyticsOverview struct {
 	OccupancyRate             float64             `json:"occupancy_rate"`
 	PreviousOccupancyRate     float64             `json:"previous_occupancy_rate"`
 	OccupancyChangePercentage float64             `json:"occupancy_change_percentage"`
+	ReservationsCount         int                 `json:"reservations_count"`
+	IncomeMix                 IncomeMix           `json:"income_mix"`
 	CurrencySymbol            string              `json:"currency_symbol"`
 	RevenueTrend              []RevenueTrendPoint `json:"revenue_trend"`
+}
+
+// IncomeMix splits the collected money of a window into four buckets whose
+// total equals total_revenue. Late interest belongs to its own bucket and is
+// removed from the payment type that carries it.
+type IncomeMix struct {
+	DownPayment  float64 `json:"down_payment"`
+	Installments float64 `json:"installments"`
+	LateInterest float64 `json:"late_interest"`
+	Other        float64 `json:"other"`
+}
+
+// IncomeMixRow is one payment type aggregate of the collected money inside a
+// window: the paid amount and the late interest included in it.
+type IncomeMixRow struct {
+	PaymentType string  `json:"payment_type"`
+	Amount      float64 `json:"amount"`
+	Interest    float64 `json:"interest"`
 }
 
 // RevenueTrendPoint represents a data point in the revenue chart
@@ -63,43 +83,45 @@ type RevenueTrendPoint struct {
 
 // LotDistribution represents availability statistics for lots
 type LotDistribution struct {
-	TotalLots           int     `json:"total_lots"`
-	Financed            int     `json:"financed"`
-	FullyPaid           int     `json:"fully_paid"`
-	Reserved            int     `json:"reserved"`
-	Available           int     `json:"available"`
-	FinancedPercentage  float64 `json:"financed_percentage"`
-	FullyPaidPercentage float64 `json:"fully_paid_percentage"`
-	ReservedPercentage  float64 `json:"reserved_percentage"`
-	AvailablePercentage float64 `json:"available_percentage"`
+	TotalLots           int                      `json:"total_lots"`
+	Financed            int                      `json:"financed"`
+	FullyPaid           int                      `json:"fully_paid"`
+	Reserved            int                      `json:"reserved"`
+	Available           int                      `json:"available"`
+	FinancedPercentage  float64                  `json:"financed_percentage"`
+	FullyPaidPercentage float64                  `json:"fully_paid_percentage"`
+	ReservedPercentage  float64                  `json:"reserved_percentage"`
+	AvailablePercentage float64                  `json:"available_percentage"`
+	Projects            []ProjectLotDistribution `json:"projects"`
 }
 
-// ProjectPerformance represents performance metrics for a project
+// ProjectLotDistribution is the per-project breakdown of a LotDistribution.
+// Summing every entry of an unscoped distribution reconciles with the global
+// counts because both read the same lots table without further filters.
+type ProjectLotDistribution struct {
+	ProjectID   uint   `json:"project_id"`
+	ProjectName string `json:"project_name"`
+	Available   int    `json:"available"`
+	Reserved    int    `json:"reserved"`
+	Financed    int    `json:"financed"`
+	FullyPaid   int    `json:"fully_paid"`
+	Total       int    `json:"total"`
+}
+
+// ProjectPerformance represents performance metrics for a project.
+// GrowthPercentage compares the amount contracted by contracts approved inside
+// the requested window (CurrentAmount) with the same window one year back
+// (PreviousAmount). HasPreviousPeriod is false when the previous window has no
+// contracted amount, so clients show a neutral state instead of a fabricated
+// increase. The amounts let clients aggregate several projects with a true
+// weighted average instead of averaging percentages.
 type ProjectPerformance struct {
-	ProjectID         string    `json:"project_id"`
-	ProjectName       string    `json:"project_name"`
-	GrowthPercentage  float64   `json:"growth_percentage"`
-	WeeklyPerformance []float64 `json:"weekly_performance,omitempty"`
-}
-
-// ProjectOverviewMetrics holds the current and previous aggregates for one
-// project in a single refresh pass. Comparison* values are computed over the
-// same window used for the previous period so change percentages stay
-// like-for-like even when the displayed totals are all-time.
-type ProjectOverviewMetrics struct {
-	ProjectID              uint
-	TotalRevenue           float64
-	ActiveContracts        int
-	AveragePayment         float64
-	TotalLots              int
-	OccupiedLots           int
-	PreviousRevenue        float64
-	PreviousContracts      int
-	PreviousAveragePayment float64
-	PreviousOccupiedLots   int
-	ComparisonRevenue      float64
-	ComparisonContracts    int
-	ComparisonAvgPayment   float64
+	ProjectID         string  `json:"project_id"`
+	ProjectName       string  `json:"project_name"`
+	GrowthPercentage  float64 `json:"growth_percentage"`
+	CurrentAmount     float64 `json:"current_amount"`
+	PreviousAmount    float64 `json:"previous_amount"`
+	HasPreviousPeriod bool    `json:"has_previous_period"`
 }
 
 // SellerPerformance represents performance metrics for a seller
