@@ -640,12 +640,6 @@ func scheduleJobs(worker *jobs.Worker, svcs *services.Services, backfillRunner *
 		return svcs.CreditScore.UpdateAllScores(ctx)
 	})
 
-	// Refresh analytics cache every 15 minutes
-	worker.ScheduleEveryImmediate("analytics_cache_refresh", 15*time.Minute, func(ctx context.Context) error {
-		logger.Debug("[Job] Refreshing analytics cache...")
-		return svcs.Analytics.RefreshCache(ctx)
-	})
-
 	// Release unpaid reservations every 8 hours
 	worker.ScheduleEveryImmediateJitter("release_unpaid_reservations", 8*time.Hour, 90*time.Second, func(ctx context.Context) error {
 		logger.Debug("[Job] Releasing unpaid reservations...")

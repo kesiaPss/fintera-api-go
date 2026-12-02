@@ -8,7 +8,6 @@ import (
 
 	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/sjperalta/fintera-api/internal/repository"
-	"github.com/sjperalta/fintera-api/pkg/logger"
 )
 
 type AnalyticsService struct {
@@ -108,14 +107,6 @@ func getPreviousPeriod(startDate, endDate *time.Time) (prevStart, prevEnd *time.
 	return &prevStartTime, &prevEndTime
 }
 
-// currentPeriodFromPrevious reconstructs the current window that follows the
-// previous one, so the refresh job can compute like-for-like comparisons.
-func currentPeriodFromPrevious(prevStart, prevEnd *time.Time) (time.Time, time.Time) {
-	currentStart := prevEnd.AddDate(0, 0, 1)
-	duration := prevEnd.Sub(*prevStart)
-	return currentStart, currentStart.Add(duration)
-}
-
 func (s *AnalyticsService) computeOverview(ctx context.Context, filters models.AnalyticsFilters) (*models.AnalyticsOverview, error) {
 	// Current period stats
 	totalRevenue, err := s.analyticsRepo.GetTotalRevenue(ctx, filters.ProjectID, filters.StartDate, filters.EndDate)
@@ -139,6 +130,16 @@ func (s *AnalyticsService) computeOverview(ctx context.Context, filters models.A
 	}
 
 	revenueTrend, err := s.analyticsRepo.GetRevenueTrend(ctx, filters.ProjectID, filters.RevenueTimeframe, filters.Year)
+	if err != nil {
+		return nil, err
+	}
+
+	mixRows, err := s.analyticsRepo.GetIncomeMixByType(ctx, filters.ProjectID, filters.StartDate, filters.EndDate)
+	if err != nil {
+		return nil, err
+	}
+
+	reservationsCount, err := s.analyticsRepo.GetReservationsCount(ctx, filters.ProjectID, filters.StartDate, filters.EndDate)
 	if err != nil {
 		return nil, err
 	}
@@ -211,9 +212,34 @@ func (s *AnalyticsService) computeOverview(ctx context.Context, filters models.A
 		OccupancyRate:             occupancyRate,
 		PreviousOccupancyRate:     prevOccupancy,
 		OccupancyChangePercentage: occupancyChange,
+		ReservationsCount:         reservationsCount,
+		IncomeMix:                 incomeMixFromRows(mixRows),
 		CurrencySymbol:            currencySymbol,
 		RevenueTrend:              revenueTrend,
 	}, nil
+}
+
+// incomeMixFromRows folds collected money by payment type into the four
+// analytics buckets. Paid late interest is attributed to late_interest and
+// removed from the type that carries it, so the four values sum exactly to the
+// window's total_revenue. Down payments and installments keep their own
+// buckets; reservations, full, advance and capital-repayment collections,
+// along with any unknown type, land in other.
+func incomeMixFromRows(rows []models.IncomeMixRow) models.IncomeMix {
+	mix := models.IncomeMix{}
+	for _, row := range rows {
+		mix.LateInterest += row.Interest
+		capital := row.Amount - row.Interest
+		switch row.PaymentType {
+		case models.PaymentTypeDownPayment:
+			mix.DownPayment += capital
+		case models.PaymentTypeInstallment:
+			mix.Installments += capital
+		default:
+			mix.Other += capital
+		}
+	}
+	return mix
 }
 
 func (s *AnalyticsService) GetDistribution(ctx context.Context, projectID *uint) (*models.LotDistribution, error) {
@@ -229,6 +255,11 @@ func (s *AnalyticsService) GetDistribution(ctx context.Context, projectID *uint)
 	}
 
 	dist, err := s.analyticsRepo.GetLotDistribution(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	dist.Projects, err = s.analyticsRepo.GetLotDistributionByProject(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -295,126 +326,4 @@ func (s *AnalyticsService) GetSellerPerformance(ctx context.Context, filters mod
 	}
 
 	return sellers, nil
-}
-
-func (s *AnalyticsService) RefreshCache(ctx context.Context) error {
-	logger.Info("[AnalyticsService] Refreshing analytics cache in background...")
-
-	// Only the project identities are needed; avoid loading every column.
-	projects, err := s.projectRepo.FindAllSummaries(ctx)
-	if err != nil {
-		logger.Error("Failed to fetch projects for cache refresh", "error", err)
-		return err
-	}
-
-	// Global entries are recomputed rather than read back through the cache, so
-	// the job always replaces them.
-	overview, err := s.computeOverview(ctx, models.AnalyticsFilters{})
-	if err != nil {
-		logger.Error("Failed to compute global analytics overview", "error", err)
-		return err
-	}
-	distribution, err := s.analyticsRepo.GetLotDistribution(ctx, nil)
-	if err != nil {
-		logger.Error("Failed to compute global lot distribution", "error", err)
-		return err
-	}
-	performance, err := s.analyticsRepo.GetProjectPerformance(ctx, models.AnalyticsFilters{})
-	if err != nil {
-		logger.Error("Failed to compute project performance", "error", err)
-		return err
-	}
-
-	// Refresh every project from a bounded set of aggregate queries instead of
-	// querying project by project.
-	prevStart, prevEnd := getPreviousPeriod(nil, nil)
-	curStart, curEnd := currentPeriodFromPrevious(prevStart, prevEnd)
-
-	metrics, err := s.analyticsRepo.GetProjectOverviewMetrics(ctx, &curStart, &curEnd, prevStart, prevEnd)
-	if err != nil {
-		logger.Error("Failed to compute project overview metrics", "error", err)
-		return err
-	}
-
-	distributions, err := s.analyticsRepo.GetProjectLotDistributions(ctx)
-	if err != nil {
-		logger.Error("Failed to compute project lot distributions", "error", err)
-		return err
-	}
-
-	trends, err := s.analyticsRepo.GetRevenueTrendByProject(ctx, "", nil)
-	if err != nil {
-		logger.Error("Failed to compute project revenue trends", "error", err)
-		return err
-	}
-
-	metricsByProject := make(map[uint]models.ProjectOverviewMetrics, len(metrics))
-	for _, metric := range metrics {
-		metricsByProject[metric.ProjectID] = metric
-	}
-
-	entries := make([]repository.AnalyticsCacheEntry, 0, 2*len(projects)+3)
-	entries = append(entries,
-		repository.AnalyticsCacheEntry{Key: "analytics_overview", Data: overview, TTL: 15 * time.Minute},
-		repository.AnalyticsCacheEntry{Key: "analytics_distribution", Data: distribution, TTL: 15 * time.Minute},
-		repository.AnalyticsCacheEntry{Key: "analytics_performance", Data: performance, TTL: 30 * time.Minute},
-	)
-	for _, project := range projects {
-		pid := project.ID
-
-		dist := distributions[pid]
-		if dist == nil {
-			dist = &models.LotDistribution{}
-		}
-		entries = append(entries,
-			repository.AnalyticsCacheEntry{Key: "analytics_overview", ProjectID: &pid, Data: buildProjectOverview(metricsByProject[pid], trends[pid]), TTL: 15 * time.Minute},
-			repository.AnalyticsCacheEntry{Key: "analytics_distribution", ProjectID: &pid, Data: dist, TTL: 15 * time.Minute},
-		)
-	}
-
-	if err := s.analyticsRepo.SetCacheEntries(ctx, entries); err != nil {
-		logger.Error("Failed to store analytics cache", "error", err)
-		return err
-	}
-
-	// Clean up old cache
-	_ = s.analyticsRepo.CleanExpiredCache(ctx)
-
-	logger.Info("[AnalyticsService] Analytics cache refresh completed.")
-	// No admin notifications here: job runs every 15 min (and per instance in multi-replica setups),
-	// which would spam admins. Progress is visible in logs.
-	return nil
-}
-
-// buildProjectOverview assembles the cached overview for one project from the
-// batched metrics and trend rows.
-func buildProjectOverview(metric models.ProjectOverviewMetrics, trend []models.RevenueTrendPoint) *models.AnalyticsOverview {
-	occupancy := 0.0
-	previousOccupancy := 0.0
-	if metric.TotalLots > 0 {
-		occupancy = (float64(metric.OccupiedLots) / float64(metric.TotalLots)) * 100
-		previousOccupancy = (float64(metric.PreviousOccupiedLots) / float64(metric.TotalLots)) * 100
-	}
-
-	revenueTrend := trend
-	if revenueTrend == nil {
-		revenueTrend = []models.RevenueTrendPoint{}
-	}
-
-	return &models.AnalyticsOverview{
-		TotalRevenue:              metric.TotalRevenue,
-		PreviousRevenue:           metric.PreviousRevenue,
-		RevenueChangePercentage:   calculatePercentageChange(metric.ComparisonRevenue, metric.PreviousRevenue),
-		ActiveContracts:           metric.ActiveContracts,
-		PreviousContracts:         metric.PreviousContracts,
-		ContractsChangePercentage: calculatePercentageChange(float64(metric.ComparisonContracts), float64(metric.PreviousContracts)),
-		AveragePayment:            metric.AveragePayment,
-		PreviousAveragePayment:    metric.PreviousAveragePayment,
-		PaymentChangePercentage:   calculatePercentageChange(metric.ComparisonAvgPayment, metric.PreviousAveragePayment),
-		OccupancyRate:             occupancy,
-		PreviousOccupancyRate:     previousOccupancy,
-		OccupancyChangePercentage: calculatePercentageChange(occupancy, previousOccupancy),
-		CurrencySymbol:            "L",
-		RevenueTrend:              revenueTrend,
-	}
 }

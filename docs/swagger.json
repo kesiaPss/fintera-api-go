@@ -9728,11 +9728,68 @@
                 }
             }
         },
+        "repository.OverdueAging": {
+            "type": "object",
+            "properties": {
+                "days_30": {
+                    "$ref": "#/definitions/repository.OverdueAgingBucket"
+                },
+                "days_60": {
+                    "$ref": "#/definitions/repository.OverdueAgingBucket"
+                },
+                "days_90_plus": {
+                    "$ref": "#/definitions/repository.OverdueAgingBucket"
+                }
+            }
+        },
+        "repository.OverdueAgingBucket": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "number"
+                },
+                "clients": {
+                    "type": "integer"
+                },
+                "installments": {
+                    "type": "integer"
+                }
+            }
+        },
+        "repository.OverdueStats": {
+            "type": "object",
+            "properties": {
+                "aging": {
+                    "$ref": "#/definitions/repository.OverdueAging"
+                },
+                "previous_month_total": {
+                    "description": "PreviousMonthTotal is the overdue capital as of the end of the previous\ncalendar month, the source of the month-over-month delta.",
+                    "type": "number"
+                },
+                "top_clients": {
+                    "$ref": "#/definitions/repository.OverdueTopClients"
+                }
+            }
+        },
+        "repository.OverdueTopClients": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "share": {
+                    "type": "number"
+                }
+            }
+        },
         "repository.PaymentStats": {
             "type": "object",
             "properties": {
                 "collected_this_month": {
                     "type": "number"
+                },
+                "overdue": {
+                    "$ref": "#/definitions/repository.OverdueStats"
                 },
                 "overdue_clients": {
                     "type": "integer"

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -42,42 +41,6 @@ func TestMergeRevenueTrendKeepsYearsSeparate(t *testing.T) {
 	assert.Equal(t, 250.0, points[1].Real)
 	assert.Equal(t, "Nov", points[2].Label)
 	assert.Equal(t, 200.0, points[2].Projected)
-}
-
-func TestGetProjectPerformanceAggregatesLots(t *testing.T) {
-	db, mock := setupMockDB(t)
-	repo := NewAnalyticsRepository(db)
-
-	mock.ExpectQuery(`SELECT projects.id AS project_id, projects.name AS project_name, COUNT\(lots.id\) AS total_lots`).
-		WillReturnRows(sqlmock.NewRows([]string{"project_id", "project_name", "total_lots", "sold_lots"}).
-			AddRow(1, "Altos", 10, 4))
-	mock.ExpectQuery(`SELECT lots.project_id AS project_id, DATE_TRUNC\('week'`).
-		WillReturnRows(sqlmock.NewRows([]string{"project_id", "week", "total"}))
-
-	performance, err := repo.GetProjectPerformance(context.Background(), models.AnalyticsFilters{})
-
-	require.NoError(t, err)
-	require.Len(t, performance, 1)
-	assert.InDelta(t, 40.0, performance[0].GrowthPercentage, 0.001)
-	assert.Empty(t, performance[0].WeeklyPerformance)
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-func TestFindAllSummariesSelectsIdentityOnly(t *testing.T) {
-	db, mock := setupMockDB(t)
-	repo := NewProjectRepository(db)
-
-	mock.ExpectQuery(`SELECT id, name FROM "projects"`).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).
-			AddRow(1, "Altos de la Sierra"))
-
-	projects, err := repo.FindAllSummaries(context.Background())
-
-	require.NoError(t, err)
-	require.Len(t, projects, 1)
-	assert.Equal(t, uint(1), projects[0].ID)
-	assert.Equal(t, "Altos de la Sierra", projects[0].Name)
-	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestSetCacheUsesAtomicUpsert(t *testing.T) {
