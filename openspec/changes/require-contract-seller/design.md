@@ -14,6 +14,7 @@ FROM users u
 LEFT JOIN contracts c
   ON c.seller_id = u.id
  AND c.approved_at IS NOT NULL
+ AND c.status IN ('approved', 'closed')         -- cancelled/rejected never count
  AND c.approved_at >= :start
  AND c.approved_at <  :end_exclusive          -- end_date + 1 day
  AND (:project IS NULL OR c.lot_id IN (SELECT id FROM lots WHERE project_id = :project))
@@ -21,8 +22,12 @@ WHERE u.role = 'seller'
 GROUP BY u.id, u.full_name
 ```
 
-- No status filter: `approved_at` inside the period is the only temporal
-  predicate (matches `models/report_metrics.go` counting rules).
+- Valid sales only: a contract counts when `approved_at` is inside the period
+  **and** its current status is `approved` or `closed`. Cancelled or rejected
+  contracts never count, neither in the value nor in the count.
+- The accounting reports keep their own rule (approved-in-period regardless of
+  the later status plus a separate cancelled column); this is a business metric
+  of valid sales, not an audit tally.
 - No `assignment_status` predicate (confirmed: count regardless of accepted).
 - No `creator_id` fallback.
 - No `users.status`/`discarded_at` filter (inactive sellers stay visible).
@@ -87,8 +92,9 @@ error, reassign ordering) prevent new NULLs from the first deploy onwards.
 - **Seller with a discarded user as seller_id**: pass-1 backfill only picks
   creators with role `seller` regardless of `discarded_at` (historical credit
   is preserved); the FK only requires the user to exist.
-- **`signed` legacy status**: included automatically because there is no
-  status filter.
+- **`signed` legacy status**: `signed` is treated like `approved` only if a
+  legacy row still holds it; with the `approved|closed` filter it is excluded
+  (the FSM no longer reaches `signed`).
 - **Public sellers endpoint vs. pool**: `GET /public/sellers` lists active
   sellers; the API is the source of truth when the portal list is stale.
 
@@ -109,8 +115,9 @@ error, reassign ordering) prevent new NULLs from the first deploy onwards.
 ## Testing
 
 - Repository (sqlmock): assigned-seller attribution, creator-legacy rows,
-  reassignment, cancelled-after-approval, last-day boundary, project filter,
-  inactive seller visible, zero-sales seller present.
+  reassignment, approved and closed count, cancelled/rejected excluded,
+  last-day boundary, project filter, inactive seller visible, zero-sales seller
+  present.
 - Service: cache key per project, filter bypass.
 - Assignment service: no-seller creation error, reject/expiry with empty pool
   keeps seller, reject/expiry with candidates moves the contract.

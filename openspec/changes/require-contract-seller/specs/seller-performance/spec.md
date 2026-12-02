@@ -38,17 +38,38 @@ attribute contracts to their creator when an assigned seller exists.
 - **WHEN** a contract created by seller A is reassigned to seller B
 - **THEN** the contract counts toward seller B only
 
-### Requirement: Approved-in-period counting
+### Requirement: Valid sales in the period
 
 A contract SHALL count in the period when its `approved_at` timestamp falls
-inside the requested range, regardless of the status the contract holds today,
-and the end bound SHALL include the full last day of the range.
+inside the requested range **and** its current status is `approved` or
+`closed`. Contracts whose current status is `cancelled` or `rejected` SHALL NOT
+count, neither in the sales value nor in the contract count. The end bound
+SHALL include the full last day of the range.
+
+#### Scenario: Contract still approved
+
+- **WHEN** a contract was approved inside the period and its status is
+  `approved`
+- **THEN** it counts toward the seller's sales value and contract count
+
+#### Scenario: Contract already closed
+
+- **WHEN** a contract was approved inside the period and its status is
+  `closed`
+- **THEN** it counts toward the seller's sales value and contract count
 
 #### Scenario: Contract approved and later cancelled
 
-- **WHEN** a contract was approved inside the period and is cancelled
+- **WHEN** a contract was approved inside the period and the client cancels it
   afterwards
-- **THEN** it still counts in that period's seller performance
+- **THEN** it no longer counts in any period's seller performance, neither in
+  the sales value nor in the contract count
+
+#### Scenario: Contract approved and later rejected
+
+- **WHEN** a contract carries an `approved_at` inside the period but its
+  current status is `rejected`
+- **THEN** it does not count in the seller performance
 
 #### Scenario: Contract approved on the last day of the range
 

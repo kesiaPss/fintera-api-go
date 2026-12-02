@@ -22,11 +22,11 @@ must never be null. Reassignments move the sale to the reassigned seller only.
 ## What Changes
 
 - `GET /analytics/sellers` counts contracts by `contracts.seller_id` (no
-  `creator_id` fallback, no `accepted` requirement), counts every contract
-  whose `approved_at` falls inside the period regardless of its current
-  status, uses an inclusive end-of-day bound, applies the `project_id` filter,
-  lists every seller (active or not) with zeros, and keys its cache by
-  project.
+  `creator_id` fallback, no `accepted` requirement), counts only valid sales
+  (`approved` or `closed`; cancelled and rejected never count) whose
+  `approved_at` falls inside the period, uses an inclusive end-of-day bound,
+  applies the `project_id` filter, lists every seller (active or not) with
+  zeros, and keys its cache by project.
 - New migration `000050`: backfill `seller_id` (creator when the creator is a
   seller, otherwise round-robin among active sellers) and then enforce
   `NOT NULL` plus a foreign key to `users`.

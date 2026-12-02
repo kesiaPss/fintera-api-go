@@ -712,17 +712,20 @@ func (r *analyticsRepository) GetProjectPerformance(ctx context.Context, filters
 	return performance, nil
 }
 
-// GetSellerPerformance attributes each contract approved in the period to its
-// assigned seller (contracts.seller_id), regardless of the current contract
-// status or the assignment status, and without a creator fallback. The end
-// bound is exclusive: callers pass a date and the query covers the whole last
-// day by adding one day. The LEFT JOIN and the absence of user status filters
-// keep every seller in the output, including inactive ones with zero sales.
+// GetSellerPerformance attributes each valid sale approved in the period to
+// its assigned seller (contracts.seller_id), regardless of the assignment
+// status and without a creator fallback. A sale is valid when its current
+// status is approved or closed: contracts cancelled or rejected afterwards are
+// excluded from both the amount and the count. The end bound is exclusive:
+// callers pass a date and the query covers the whole last day by adding one
+// day. The LEFT JOIN and the absence of user status filters keep every seller
+// in the output, including inactive ones with zero sales.
 func (r *analyticsRepository) GetSellerPerformance(ctx context.Context, filters models.AnalyticsFilters) ([]models.SellerPerformance, error) {
 	var results []models.SellerPerformance
 
-	joinQuery := "LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL"
-	joinParams := []interface{}{}
+	saleStatuses := []string{models.ContractStatusApproved, models.ContractStatusClosed}
+	joinQuery := "LEFT JOIN contracts ON contracts.seller_id = users.id AND contracts.approved_at IS NOT NULL AND contracts.status IN (?)"
+	joinParams := []interface{}{saleStatuses}
 	if filters.StartDate != nil {
 		joinQuery += " AND contracts.approved_at >= ?"
 		joinParams = append(joinParams, *filters.StartDate)
