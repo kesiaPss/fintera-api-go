@@ -1,6 +1,6 @@
 -- Seed: Contract with Overdue Payments for testing the overdue schedule process
 -- This creates an approved contract for Antonio Perez with payments that are past due.
--- Run after seeds.sql: psql "$DATABASE_URL" -f internal/database/seeds/overdue_contract_seed.sql
+-- Run after 01_seeds.sql: psql "$DATABASE_URL" -f internal/database/seeds/02_overdue_contract_seed.sql
 
 DO $$
 DECLARE
@@ -24,8 +24,8 @@ BEGIN
     END IF;
 
     -- Create lot only if it does not exist (idempotent)
-    INSERT INTO lots (project_id, name, length, width, price, status, created_at, updated_at)
-    SELECT v_project_id, 'Lote 99', 20.00, 15.00, 750000.00, 'available', NOW(), NOW()
+    INSERT INTO lots (project_id, name, length, width, price, status, guid, created_at, updated_at)
+    SELECT v_project_id, 'Lote 99', 20.00, 15.00, 750000.00, 'available', gen_random_uuid()::text, NOW(), NOW()
     WHERE NOT EXISTS (SELECT 1 FROM lots WHERE project_id = v_project_id AND name = 'Lote 99')
     RETURNING id INTO v_lot_id;
 
@@ -53,10 +53,10 @@ BEGIN
     v_monthly := ROUND((v_amount - v_reserve - v_down) / 12.0, 2);
 
     -- Create approved contract (approved 6 months ago)
-    INSERT INTO contracts (lot_id, creator_id, applicant_user_id, payment_term, financing_type, reserve_amount, down_payment,
-                          status, currency, amount, balance, approved_at, active, created_at, updated_at)
-    VALUES (v_lot_id, v_seller_id, v_user_id, 12, 'direct', v_reserve, v_down,
-            'approved', 'HNL', v_amount, 0, v_approved_date, TRUE, v_approved_date, NOW())
+    INSERT INTO contracts (lot_id, creator_id, applicant_user_id, seller_id, payment_term, financing_type, reserve_amount, down_payment,
+                          status, currency, amount, balance, approved_at, active, guid, created_at, updated_at)
+    VALUES (v_lot_id, v_seller_id, v_user_id, v_seller_id, 12, 'direct', v_reserve, v_down,
+            'approved', 'HNL', v_amount, 0, v_approved_date, TRUE, gen_random_uuid()::text, v_approved_date, NOW())
     RETURNING id INTO v_contract_id;
 
     -- Mark lot as reserved

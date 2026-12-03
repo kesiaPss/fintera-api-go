@@ -325,6 +325,7 @@ with golang-migrate:
 | 000047 | `identity_documents` and `contract_identity_documents` |
 | 000049 | `general_settings` reservation, notification and regional policy columns |
 | 000050 | `contracts.seller_id` backfill (creator-if-seller, then round-robin among active sellers) + `NOT NULL` + FK to `users` |
+| 000052 | `lots.guid` and `contracts.guid` default to `gen_random_uuid()::text` (matches `projects.guid`) |
 
 Applied migrations are immutable. Add a new numbered pair instead of editing
 history.
@@ -339,8 +340,16 @@ filters by contract and sorts by due date.
 
 ## Seeds
 
-- `internal/database/seeds/seeds.sql`
-- `internal/database/seeds/overdue_contract_seed.sql`
+- `internal/database/seeds/01_seeds.sql`
+- `internal/database/seeds/02_overdue_contract_seed.sql`
+
+Files run in sorted order, so the numeric prefixes guarantee the base seed
+runs before the overdue-contract seed that depends on its users and projects.
+Seed inserts supply `guid` explicitly (and `seller_id` for contracts); since
+migration `000052`, `lots.guid` and `contracts.guid` also have database
+defaults.
 
 Run with `make seed`, or use `make drop-db-seed-migrate` to recreate a local
-database. The Docker image runs `make migrate-up && make seed` on start.
+database. Seeds run through `psql -v ON_ERROR_STOP=1`, so any failing
+statement aborts the target instead of silently continuing. The Docker image
+runs `make migrate-up && make seed` on start.

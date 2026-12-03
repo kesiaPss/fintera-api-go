@@ -148,7 +148,10 @@ are immutable; always add a new numbered pair.
 ### Seeds
 
 `make seed` runs every `*.sql` file in `internal/database/seeds/` in sorted
-order through `psql`. The Docker image also runs seeds on container start.
+order through `psql -v ON_ERROR_STOP=1` (a failing statement aborts the
+target). Files use numeric prefixes (`01_seeds.sql`,
+`02_overdue_contract_seed.sql`) so dependent seeds run after the base seed.
+The Docker image also runs seeds on container start.
 
 Local migration state is tracked by golang-migrate in the database.
 

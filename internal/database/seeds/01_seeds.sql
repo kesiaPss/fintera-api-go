@@ -36,19 +36,19 @@ WHERE NOT EXISTS (SELECT 1 FROM projects WHERE guid = 'b1ffcd88-8d0a-3ff7-aa5c-5
 
 -- Portal Mar de Plata lots
 WITH p AS (SELECT id FROM projects WHERE name = 'Portal Mar de Plata' LIMIT 1)
-INSERT INTO lots (project_id, name, length, width, price, status, created_at, updated_at)
+INSERT INTO lots (project_id, name, length, width, price, status, guid, created_at, updated_at)
 SELECT p.id, 'Lote ' || i, 20.00, 15.00, 750000.00, 
        CASE WHEN i = 1 THEN 'fully_paid' WHEN i = 2 THEN 'reserved' ELSE 'available' END,
-       NOW(), NOW()
+       gen_random_uuid()::text, NOW(), NOW()
 FROM p, generate_series(1, 5) i
 WHERE NOT EXISTS (SELECT 1 FROM lots l WHERE l.name = 'Lote ' || i AND l.project_id = p.id);
 
 -- Ciudad Jaguar lots  
 WITH p AS (SELECT id FROM projects WHERE name = 'Ciudad Jaguar' LIMIT 1)
-INSERT INTO lots (project_id, name, length, width, price, status, created_at, updated_at)
+INSERT INTO lots (project_id, name, length, width, price, status, guid, created_at, updated_at)
 SELECT p.id, 'Lote ' || (i + 10), 25.00, 18.00, 1125000.00,
        CASE WHEN i = 1 THEN 'financed' ELSE 'available' END,
-       NOW(), NOW()
+       gen_random_uuid()::text, NOW(), NOW()
 FROM p, generate_series(1, 5) i
 WHERE NOT EXISTS (SELECT 1 FROM lots l WHERE l.name = 'Lote ' || (i + 10) AND l.project_id = p.id);
 
@@ -80,10 +80,10 @@ BEGIN
 
     IF v_contract_id IS NULL THEN
         -- Create contract
-        INSERT INTO contracts (lot_id, creator_id, applicant_user_id, payment_term, financing_type, reserve_amount, down_payment, 
-                              status, currency, amount, balance, approved_at, active, created_at, updated_at)
-        VALUES (v_lot_id, v_seller_id, v_user_id, 24, 'direct', v_reserve, v_down, 
-                'approved', 'HNL', v_amount, 0, v_approved_date, TRUE, v_approved_date, NOW())
+        INSERT INTO contracts (lot_id, creator_id, applicant_user_id, seller_id, payment_term, financing_type, reserve_amount, down_payment, 
+                              status, currency, amount, balance, approved_at, active, guid, created_at, updated_at)
+        VALUES (v_lot_id, v_seller_id, v_user_id, v_seller_id, 24, 'direct', v_reserve, v_down, 
+                'approved', 'HNL', v_amount, 0, v_approved_date, TRUE, gen_random_uuid()::text, v_approved_date, NOW())
         RETURNING id INTO v_contract_id;
         
         -- Initial ledger entry
@@ -189,10 +189,10 @@ BEGIN
 
     IF v_contract_id IS NULL THEN
         -- Create contract WITH balance = 0 and status = closed
-        INSERT INTO contracts (lot_id, creator_id, applicant_user_id, payment_term, financing_type, reserve_amount, down_payment,
-                              status, currency, amount, balance, approved_at, active, closed_at, created_at, updated_at)
-        VALUES (v_lot_id, v_seller_id, v_user_id, 12, 'direct', v_reserve, v_down,
-                'closed', 'HNL', v_amount, 0, v_approved_date, FALSE, v_closed_date, v_approved_date, NOW())
+        INSERT INTO contracts (lot_id, creator_id, applicant_user_id, seller_id, payment_term, financing_type, reserve_amount, down_payment,
+                              status, currency, amount, balance, approved_at, active, closed_at, guid, created_at, updated_at)
+        VALUES (v_lot_id, v_seller_id, v_user_id, v_seller_id, 12, 'direct', v_reserve, v_down,
+                'closed', 'HNL', v_amount, 0, v_approved_date, FALSE, v_closed_date, gen_random_uuid()::text, v_approved_date, NOW())
         RETURNING id INTO v_contract_id;
         
         -- Initial ledger
@@ -279,22 +279,24 @@ DECLARE
     v_contract_id BIGINT;
     v_lot_id BIGINT;
     v_user_id BIGINT;
+    v_seller_id BIGINT;
     v_amount NUMERIC := 750000.00;
 BEGIN
     SELECT id INTO v_lot_id FROM lots WHERE name = 'Lote 2' LIMIT 1;
     SELECT id INTO v_user_id FROM users WHERE email = 'antonio.perez@gmail.com' LIMIT 1;
+    SELECT id INTO v_seller_id FROM users WHERE email = 'vendedor@example.com' LIMIT 1;
     
     -- Check if contract already exists
     SELECT id INTO v_contract_id FROM contracts WHERE lot_id = v_lot_id AND applicant_user_id = v_user_id LIMIT 1;
 
     IF v_contract_id IS NULL THEN
         -- Initial balance is negative total amount (debt)
-        INSERT INTO contracts (lot_id, applicant_user_id, payment_term, financing_type, reserve_amount, down_payment,
+        INSERT INTO contracts (lot_id, applicant_user_id, seller_id, payment_term, financing_type, reserve_amount, down_payment,
                               max_payment_date, bank_name, bank_credit_status,
-                              status, currency, amount, balance, created_at, updated_at)
-        VALUES (v_lot_id, v_user_id, 18, 'bank', 50000.00, 100000.00,
+                              status, currency, amount, balance, guid, created_at, updated_at)
+        VALUES (v_lot_id, v_user_id, v_seller_id, 18, 'bank', 50000.00, 100000.00,
                 (NOW() + INTERVAL '90 days')::date, 'Banco Atlántida', 'pre_qualified',
-                'pending', 'HNL', v_amount, -v_amount, NOW() - INTERVAL '5 days', NOW())
+                'pending', 'HNL', v_amount, -v_amount, gen_random_uuid()::text, NOW() - INTERVAL '5 days', NOW())
         RETURNING id INTO v_contract_id;
         
         -- No payments or ledger entries for pending contracts

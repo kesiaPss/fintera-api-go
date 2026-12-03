@@ -173,7 +173,7 @@ jobs:
       run: |
         for f in $(ls internal/database/seeds/*.sql | sort); do
           echo "Running seed: $f"
-          psql "$DATABASE_URL" -f "$f"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
         done
 
     - name: Verify latest migration is reversible

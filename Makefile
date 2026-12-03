@@ -135,7 +135,7 @@ drop-db-seed-migrate: ensure-migrate
 	@psql "$(subst fintera_api_development,postgres,$(DATABASE_URL))" -c "DROP DATABASE IF EXISTS fintera_api_development;"
 	@psql "$(subst fintera_api_development,postgres,$(DATABASE_URL))" -c "CREATE DATABASE fintera_api_development;"
 	@$(MIGRATE) -path internal/database/migrations -database "$(DATABASE_URL)" up
-	@for f in $$(ls internal/database/seeds/*.sql | sort); do echo "Running seed: $$f"; psql "$(DATABASE_URL)" -f $$f; done
+	@for f in $$(ls internal/database/seeds/*.sql | sort); do echo "Running seed: $$f"; psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f $$f || exit 1; done
 
 # Drop database and run seed and migrations and force drop database
 drop-db-seed-migrate-force: ensure-migrate
@@ -143,12 +143,12 @@ drop-db-seed-migrate-force: ensure-migrate
 	@psql "$(subst fintera_api_development,postgres,$(DATABASE_URL))" -c "DROP DATABASE IF EXISTS fintera_api_development;"
 	@psql "$(subst fintera_api_development,postgres,$(DATABASE_URL))" -c "CREATE DATABASE fintera_api_development;"
 	@$(MIGRATE) -path internal/database/migrations -database "$(DATABASE_URL)" up
-	@for f in $$(ls internal/database/seeds/*.sql | sort); do echo "Running seed: $$f"; psql "$(DATABASE_URL)" -f $$f; done
+	@for f in $$(ls internal/database/seeds/*.sql | sort); do echo "Running seed: $$f"; psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f $$f || exit 1; done
 
 # Run database seeds
 seed:
 	@if [ -z "$(DATABASE_URL)" ]; then echo "DATABASE_URL is not set"; exit 1; fi
-	@for f in $$(ls internal/database/seeds/*.sql | sort); do echo "Running seed: $$f"; psql "$(DATABASE_URL)" -f $$f; done
+	@for f in $$(ls internal/database/seeds/*.sql | sort); do echo "Running seed: $$f"; psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f $$f || exit 1; done
 
 # Generate Swagger docs (installs swag when missing)
 swagger:
