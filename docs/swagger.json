@@ -8978,6 +8978,9 @@
                 "authorization_number": {
                     "type": "string"
                 },
+                "contract_guid": {
+                    "type": "string"
+                },
                 "contract_id": {
                     "type": "integer"
                 },
@@ -9198,6 +9201,9 @@
                     "type": "string"
                 },
                 "authorization_number": {
+                    "type": "string"
+                },
+                "contract_guid": {
                     "type": "string"
                 },
                 "contract_id": {
