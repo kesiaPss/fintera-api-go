@@ -138,7 +138,7 @@ func (r *reportPDFRenderer) customerRecordSections(data CustomerRecordPDFData) {
 	stats := []pdfStat{
 		{Label: "PRECIO", Value: data.Price, Highlight: true},
 		{Label: "RESERVA", Value: data.Reserve},
-		{Label: "PRIMA", Value: data.DownPayment},
+		{Label: "PRIMA (INCL. RESERVA)", Value: data.DownPayment},
 		{Label: "CUOTA", Value: data.Installment},
 		{Label: "PLAZO", Value: data.Term},
 		{Label: "FECHA DE INICIO", Value: data.StartDate},

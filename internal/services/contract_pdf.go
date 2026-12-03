@@ -231,7 +231,7 @@ func (r *reportPDFRenderer) financialSummary(financial ContractPDFFinancial) {
 	stats := []pdfStat{
 		{Label: "VALOR TOTAL", Value: financial.Amount},
 		{Label: "RESERVA", Value: financial.Reserve},
-		{Label: "PRIMA", Value: financial.DownPayment},
+		{Label: "PRIMA (INCL. RESERVA)", Value: financial.DownPayment},
 		{Label: "MONTO FINANCIADO", Value: financial.Financed},
 		{Label: "CUOTA MENSUAL", Value: financial.Monthly, Hint: financial.PaymentTerm},
 		{Label: "TOTAL PAGADO", Value: financial.TotalPaid},
@@ -496,7 +496,9 @@ func (s *ReportService) prepareContractPDFData(ctx context.Context, contract *mo
 	amount := floatValue(contract.Amount)
 	reserve := floatValue(contract.ReserveAmount)
 	downPayment := floatValue(contract.DownPayment)
-	financed := amount - reserve - downPayment
+	// The reserve is an advance applied to the prima, which stores the total,
+	// so only the prima reduces the financed amount.
+	financed := amount - downPayment
 	if financed < 0 {
 		financed = 0
 	}

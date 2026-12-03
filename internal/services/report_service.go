@@ -697,7 +697,9 @@ func (s *ReportService) buildBalanceContractData(
 	amount := floatValue(contract.Amount)
 	reserve := floatValue(contract.ReserveAmount)
 	downPayment := floatValue(contract.DownPayment)
-	financed := amount - reserve - downPayment
+	// The reserve is an advance applied to the prima, which stores the total,
+	// so only the prima reduces the financed amount.
+	financed := amount - downPayment
 	if financed < 0 {
 		financed = 0
 	}

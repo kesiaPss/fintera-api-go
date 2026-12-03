@@ -21,22 +21,25 @@ import (
 
 // General settings validation errors.
 var (
-	ErrInvalidSupportWhatsApp = errors.New("el WhatsApp debe tener entre 8 y 20 dígitos, con código de país")
-	ErrInvalidSupportEmail    = errors.New("el correo de soporte no es válido")
-	ErrInvalidHoldHours       = errors.New("el bloqueo de reserva debe estar entre 1 y 720 horas")
-	ErrInvalidMinAmount       = errors.New("el monto mínimo de reserva no puede ser negativo")
-	ErrInvalidPaymentWindow   = errors.New("las ventanas de vencimiento deben estar entre 1 y 365 días y en orden creciente")
-	ErrInvalidReminderDays    = errors.New("la anticipación del recordatorio debe estar entre 0 y 30 días")
-	ErrInvalidDefaultCurrency = errors.New("la moneda debe ser un código de tres letras")
-	ErrInvalidDefaultLocale   = errors.New("el idioma debe ser es o en")
-	ErrInvalidTimezone        = errors.New("la zona horaria no es válida")
-	ErrInvalidWebsite         = errors.New("el sitio web debe ser una URL http(s) válida")
-	ErrInvalidTermsDate       = errors.New("la fecha de vigencia debe tener formato AAAA-MM-DD")
-	ErrLegalNameTooLong       = errors.New("la razón social no puede superar 160 caracteres")
-	ErrLegalTaxIDTooLong      = errors.New("el RTN o identificación fiscal no puede superar 60 caracteres")
-	ErrLegalAddressTooLong    = errors.New("la dirección legal no puede superar 500 caracteres")
-	ErrWebsiteTooLong         = errors.New("el sitio web no puede superar 200 caracteres")
-	ErrTermsContentTooLong    = errors.New("el contenido de los términos no puede superar 20000 caracteres")
+	ErrInvalidSupportWhatsApp    = errors.New("el WhatsApp debe tener entre 8 y 20 dígitos, con código de país")
+	ErrInvalidSupportEmail       = errors.New("el correo de soporte no es válido")
+	ErrInvalidHoldHours          = errors.New("el bloqueo de reserva debe estar entre 1 y 720 horas")
+	ErrInvalidMinAmount          = errors.New("el monto mínimo de reserva no puede ser negativo")
+	ErrInvalidPaymentWindow      = errors.New("las ventanas de vencimiento deben estar entre 1 y 365 días y en orden creciente")
+	ErrInvalidPercentRange       = errors.New("los porcentajes de pago inicial deben cumplir 0 < mínimo < máximo ≤ 100")
+	ErrInvalidReservationPercent = errors.New("el porcentaje mínimo de reserva debe estar entre 0 y 100")
+	ErrInvalidPaymentTermRange   = errors.New("el rango de plazo debe cumplir 1 ≤ mínimo ≤ máximo ≤ 360 meses")
+	ErrInvalidReminderDays       = errors.New("la anticipación del recordatorio debe estar entre 0 y 30 días")
+	ErrInvalidDefaultCurrency    = errors.New("la moneda debe ser un código de tres letras")
+	ErrInvalidDefaultLocale      = errors.New("el idioma debe ser es o en")
+	ErrInvalidTimezone           = errors.New("la zona horaria no es válida")
+	ErrInvalidWebsite            = errors.New("el sitio web debe ser una URL http(s) válida")
+	ErrInvalidTermsDate          = errors.New("la fecha de vigencia debe tener formato AAAA-MM-DD")
+	ErrLegalNameTooLong          = errors.New("la razón social no puede superar 160 caracteres")
+	ErrLegalTaxIDTooLong         = errors.New("el RTN o identificación fiscal no puede superar 60 caracteres")
+	ErrLegalAddressTooLong       = errors.New("la dirección legal no puede superar 500 caracteres")
+	ErrWebsiteTooLong            = errors.New("el sitio web no puede superar 200 caracteres")
+	ErrTermsContentTooLong       = errors.New("el contenido de los términos no puede superar 20000 caracteres")
 )
 
 // Maximum lengths accepted for the legal and terms fields.
@@ -254,6 +257,17 @@ func validateGeneralSettings(settings *models.GeneralSettings) error {
 	if settings.ReservationDueDays > settings.DownPaymentDueDays ||
 		settings.DownPaymentDueDays > settings.DownPaymentDueDaysWithReservation {
 		return ErrInvalidPaymentWindow
+	}
+	if settings.DownPaymentMinPercent <= 0 || settings.DownPaymentMinPercent > models.MaxSettingsPercent ||
+		settings.DownPaymentMaxPercent <= 0 || settings.DownPaymentMaxPercent > models.MaxSettingsPercent ||
+		settings.DownPaymentMinPercent >= settings.DownPaymentMaxPercent {
+		return ErrInvalidPercentRange
+	}
+	if settings.ReservationMinPercent <= 0 || settings.ReservationMinPercent > models.MaxSettingsPercent {
+		return ErrInvalidReservationPercent
+	}
+	if settings.PaymentTermMin < 1 || settings.PaymentTermMax < settings.PaymentTermMin || settings.PaymentTermMax > 360 {
+		return ErrInvalidPaymentTermRange
 	}
 	if settings.UpcomingReminderDays < 0 || settings.UpcomingReminderDays > 30 {
 		return ErrInvalidReminderDays

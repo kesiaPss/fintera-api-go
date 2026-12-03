@@ -159,6 +159,88 @@ func TestScheduleBankUsesConfiguredReservationWindow(t *testing.T) {
 	}
 }
 
+// TestScheduleReserveReducesDownPayment pins the canonical rule: the reserva
+// is an advance applied to the prima, so the down-payment line carries only
+// the difference and the installments amortize Amount - DownPayment.
+func TestScheduleReserveReducesDownPayment(t *testing.T) {
+	amount := 240000.0
+	down := 60000.0
+	reserve := 30000.0
+	term := 12
+	contract := &models.Contract{
+		ID:            1,
+		Amount:        &amount,
+		DownPayment:   &down,
+		ReserveAmount: &reserve,
+		PaymentTerm:   term,
+		FinancingType: models.FinancingTypeDirect,
+	}
+
+	payments, err := NewPaymentScheduleService().GenerateSchedule(context.Background(), contract)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var downTotal, installmentTotal float64
+	var installments int
+	for i := range payments {
+		switch payments[i].PaymentType {
+		case models.PaymentTypeReservation:
+			if payments[i].Amount != reserve {
+				t.Errorf("reservation payment = %v, want %v", payments[i].Amount, reserve)
+			}
+		case models.PaymentTypeDownPayment:
+			downTotal = payments[i].Amount
+		case models.PaymentTypeInstallment:
+			installments++
+			installmentTotal += payments[i].Amount
+		}
+	}
+	if downTotal != down-reserve {
+		t.Errorf("down payment total = %v, want %v", downTotal, down-reserve)
+	}
+	if installments != term {
+		t.Fatalf("installments = %d, want %d", installments, term)
+	}
+	if diff := installmentTotal - (amount - down); diff > 0.005 || diff < -0.005 {
+		t.Errorf("installment total = %v, want %v", installmentTotal, amount-down)
+	}
+}
+
+// TestScheduleSkipsDownPaymentWhenReserveCoversPrima: a reserve equal to the
+// prima leaves nothing due at signing, but must not reduce the financed base.
+func TestScheduleSkipsDownPaymentWhenReserveCoversPrima(t *testing.T) {
+	amount := 240000.0
+	down := 30000.0
+	reserve := 30000.0
+	contract := &models.Contract{
+		ID:            1,
+		Amount:        &amount,
+		DownPayment:   &down,
+		ReserveAmount: &reserve,
+		PaymentTerm:   12,
+		FinancingType: models.FinancingTypeDirect,
+	}
+
+	payments, err := NewPaymentScheduleService().GenerateSchedule(context.Background(), contract)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var installmentTotal float64
+	for i := range payments {
+		if payments[i].PaymentType == models.PaymentTypeDownPayment {
+			t.Fatalf("unexpected down payment of %v when the reserve covers the prima", payments[i].Amount)
+		}
+		if payments[i].PaymentType == models.PaymentTypeInstallment {
+			installmentTotal += payments[i].Amount
+		}
+	}
+	if diff := installmentTotal - (amount - down); diff > 0.005 || diff < -0.005 {
+		t.Errorf("installment total = %v, want %v", installmentTotal, amount-down)
+	}
+}
+
 // withPolicyZone pins the deployment time zone for a test and restores it.
 func withPolicyZone(t *testing.T, name string) {
 	t.Helper()

@@ -181,7 +181,7 @@ func (r *reportPDFRenderer) balanceContract(contract BalanceContractData) {
 	r.drawStatGrid([]pdfStat{
 		{Label: "VALOR TOTAL", Value: contract.Amount},
 		{Label: "RESERVA", Value: contract.Reserve},
-		{Label: "PRIMA", Value: contract.DownPayment},
+		{Label: "PRIMA (INCL. RESERVA)", Value: contract.DownPayment},
 		{Label: "FINANCIADO", Value: contract.Financed},
 		{Label: "CUOTA MENSUAL", Value: contract.MonthlyPayment},
 		{Label: "PAGADO", Value: contract.TotalPaid},

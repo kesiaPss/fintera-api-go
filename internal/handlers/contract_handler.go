@@ -312,15 +312,19 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 	financingType := strings.TrimSpace(strings.ToLower(c.Request.FormValue("contract[financing_type]")))
 	reserveAmount, _ := strconv.ParseFloat(c.Request.FormValue("contract[reserve_amount]"), 64)
 	downPayment, _ := strconv.ParseFloat(c.Request.FormValue("contract[down_payment]"), 64)
-	// The minimum is enforced on the server: a hand-built request cannot reserve
-	// a lot for less than the configured minimum.
-	if minAmount := models.SettingsPolicySnapshot().MinAmount; reserveAmount < minAmount {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":      fmt.Sprintf("el monto mínimo de reserva es %s", services.FormatPolicyAmount(minAmount)),
-			"code":       "RESERVE_AMOUNT_BELOW_MINIMUM",
-			"min_amount": minAmount,
-		})
-		return
+	// Direct financing prices the reservation as a share of the prima, which
+	// ValidateContractPricing enforces. Without a prima (bank/cash) the
+	// configured absolute floor is the only meaningful minimum, and it is still
+	// enforced server-side so a hand-built request cannot bypass it.
+	if financingType != models.FinancingTypeDirect {
+		if minAmount := models.SettingsPolicySnapshot().MinAmount; reserveAmount < minAmount {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      fmt.Sprintf("el monto mínimo de reserva es %s", services.FormatPolicyAmount(minAmount)),
+				"code":       "RESERVE_AMOUNT_BELOW_MINIMUM",
+				"min_amount": minAmount,
+			})
+			return
+		}
 	}
 	maxPaymentDateStr := strings.TrimSpace(c.Request.FormValue("contract[max_payment_date]"))
 	bankName := strings.TrimSpace(c.Request.FormValue("contract[bank_name]"))
@@ -590,10 +594,28 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 	})
 }
 
+// writePricingError answers with the stable code and details of a contract
+// pricing validation failure. It reports whether it wrote the response.
+func writePricingError(c *gin.Context, err error) bool {
+	var pricing *services.PricingError
+	if !errors.As(err, &pricing) {
+		return false
+	}
+	payload := gin.H{"error": pricing.Message, "code": pricing.Code}
+	for key, value := range pricing.Details {
+		payload[key] = value
+	}
+	c.JSON(http.StatusBadRequest, payload)
+	return true
+}
+
 // writeContractCreationError maps the typed failures of the reservation
 // creation to their HTTP responses. NO_ACTIVE_SELLERS keeps the request from
 // persisting a contract without an owner: the schema requires a seller.
 func writeContractCreationError(c *gin.Context, err error, guest bool) {
+	if writePricingError(c, err) {
+		return
+	}
 	if errors.Is(err, services.ErrAssignmentSellerInactive) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El vendedor seleccionado no está activo", "code": "SELLER_INACTIVE"})
 		return
@@ -858,6 +880,16 @@ func (h *ContractHandler) Update(c *gin.Context) {
 			} else {
 				contract.BankCreditStatus = &status
 			}
+		}
+	}
+
+	if isScheduleUpdate {
+		if err := services.ValidateContractPricing(contract); err != nil {
+			if writePricingError(c, err) {
+				return
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
 		}
 	}
 

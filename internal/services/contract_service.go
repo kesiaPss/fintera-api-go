@@ -512,12 +512,15 @@ func (s *ContractService) Create(ctx context.Context, contract *models.Contract,
 	}
 
 	// Create contract
-	// Calculate balance: Amount - Reserve - DownPayment
-	// Assuming contract.Amount is already set or derived from lot price
-	// If not set, use Lot EffectivePrice
+	// Amount comes from the request or the lot's effective price; the initial
+	// balance is the full debt, reduced as payments are approved.
 	if contract.Amount == nil || *contract.Amount == 0 {
 		price := lot.EffectivePrice()
 		contract.Amount = &price
+	}
+
+	if err := ValidateContractPricing(contract); err != nil {
+		return err
 	}
 
 	// Freeze the commission preview using the seller exception -> project

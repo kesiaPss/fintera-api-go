@@ -258,6 +258,67 @@ func TestGeneralSettingsResponseExposesPolicyAndCapabilityFlag(t *testing.T) {
 	if settings.DefaultCurrency != "HNL" || settings.DefaultLocale != "es" || settings.Timezone != "America/Tegucigalpa" {
 		t.Errorf("regional defaults = %s/%s/%s", settings.DefaultCurrency, settings.DefaultLocale, settings.Timezone)
 	}
+	if settings.DownPaymentMinPercent != 20 || settings.DownPaymentMaxPercent != 80 {
+		t.Errorf("prima percents = %v/%v, want 20/80", settings.DownPaymentMinPercent, settings.DownPaymentMaxPercent)
+	}
+	if settings.PaymentTermMin != 3 || settings.PaymentTermMax != 24 {
+		t.Errorf("term range = %d/%d, want 3/24", settings.PaymentTermMin, settings.PaymentTermMax)
+	}
+	if settings.ReservationMinPercent != 50 {
+		t.Errorf("reservation min percent = %v, want 50", settings.ReservationMinPercent)
+	}
+}
+
+func TestGeneralSettingsPricingKeysRoundTripAndReject(t *testing.T) {
+	previous := models.SettingsPolicySnapshot()
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+
+	repo := &stubGeneralSettingsRepo{row: models.DefaultGeneralSettings()}
+	r := generalSettingsTestRouter(services.NewGeneralSettingsService(repo, nil))
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(`{
+		"settings": {
+			"down_payment_min_percent": 25,
+			"down_payment_max_percent": 75,
+			"payment_term_min": 6,
+			"payment_term_max": 48,
+			"reservation_min_percent": 40
+		}
+	}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	settings := decodeSettingsResponse(t, rec)
+	if settings.DownPaymentMinPercent != 25 || settings.DownPaymentMaxPercent != 75 {
+		t.Errorf("prima percents = %v/%v, want 25/75", settings.DownPaymentMinPercent, settings.DownPaymentMaxPercent)
+	}
+	if settings.PaymentTermMin != 6 || settings.PaymentTermMax != 48 {
+		t.Errorf("term range = %d/%d, want 6/48", settings.PaymentTermMin, settings.PaymentTermMax)
+	}
+	if settings.ReservationMinPercent != 40 {
+		t.Errorf("reservation min percent = %v, want 40", settings.ReservationMinPercent)
+	}
+
+	invalid := []string{
+		`{"settings": {"down_payment_min_percent": 90, "down_payment_max_percent": 80}}`,
+		`{"settings": {"down_payment_min_percent": 0}}`,
+		`{"settings": {"reservation_min_percent": 150}}`,
+		`{"settings": {"payment_term_min": 0}}`,
+		`{"settings": {"payment_term_min": 30, "payment_term_max": 24}}`,
+	}
+	for _, payload := range invalid {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d: %s", payload, rec.Code, rec.Body.String())
+		}
+	}
 }
 
 func TestGeneralSettingsUpdateRejectsInvalidFields(t *testing.T) {
