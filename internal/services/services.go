@@ -87,11 +87,12 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 	// reads the snapshot, so it must be populated before the first request.
 	_, _ = settingsSvc.Get(context.Background())
 
-	// Identity documents: the DNI and the RTN of a person. The requirement is
-	// enforced only when the flag is on, so the API can be deployed before
-	// the two frontends.
+	// Identity documents: the DNI and the RTN of a person. Each requirement is
+	// configured in the deployment settings; IDENTITY_DOCUMENTS_REQUIRED, when
+	// explicitly set, still overrides the pair during the rollout.
 	identityDocumentSvc := NewIdentityDocumentService(
-		repos.IdentityDocument, repos.Contract, storage, auditSvc, cfg.IdentityDocumentsRequired,
+		repos.IdentityDocument, repos.Contract, storage, auditSvc,
+		cfg.IdentityDocumentsRequired, cfg.IdentityDocumentsRequiredSet,
 	)
 	contractSvc.SetIdentityDocumentService(identityDocumentSvc)
 

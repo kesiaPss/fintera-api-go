@@ -102,6 +102,53 @@ reservation checks. `PUT /api/v1/settings` validates the new keys:
 `0 < down_payment_min_percent < down_payment_max_percent ≤ 100`,
 `0 < reservation_min_percent ≤ 100` and `1 ≤ payment_term_min ≤ payment_term_max`.
 
+### Financing plan preview
+
+`GET /api/v1/public/financing/preview` (no auth, inside the 60 req/min public
+group) returns the schedule the same generator would produce, without writing
+anything:
+
+```
+GET /api/v1/public/financing/preview?price=200000&reserve=30000&down_payment=60000&payment_term=12
+```
+
+```json
+{"payments": [{"payment_type": "reservation", "amount": 30000,
+               "due_date": "2026-12-10", "description": "Pago de Reserva"}],
+ "summary": {"payment_count": 14, "financed": 140000, "monthly": 11666,
+             "due_day": 10, "prima_balance": 30000, "price": 200000,
+             "reserve": 30000, "down_payment": 60000, "term": 12,
+             "financing_type": "direct"}}
+```
+
+The endpoint runs the same pricing validation as contract creation, so an
+invalid plan answers the table above (`400` + `code`) instead of previewing a
+schedule the API would never bill. `financing_type=bank|cash` requires
+`max_payment_date`. Frontends keep a local fallback for the moment the request
+is pending or unreachable.
+
+### Document requirements
+
+Which documents a reservation must carry is configured per deployment:
+`require_identity_document` (default true), `require_tax_document` (default
+true) and `require_income_proof` (default false). Contract creation checks them
+before claiming the lot or writing any file and answers `422`:
+
+```json
+{"error": "faltan documentos de identificación: dni",
+ "code": "IDENTITY_DOCUMENTS_REQUIRED",
+ "missing": ["dni"]}
+```
+
+A document already on file for the applicant satisfies its requirement and is
+never replaced by contract creation. The income proof has no dedicated slot: any
+free-form `documents[N]` attachment of the request satisfies it.
+
+`IDENTITY_DOCUMENTS_REQUIRED`, when it is **explicitly** configured, overrides
+the DNI/RTN pair together (it predates the settings and keeps rollouts
+predictable); when it is absent the settings decide. It never controls the
+income proof.
+
 ## RBAC
 
 Role middleware lives in `internal/middleware/auth.go`:

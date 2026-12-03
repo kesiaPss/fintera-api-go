@@ -29,6 +29,13 @@ type identityCreationFixture struct {
 
 func newIdentityCreationFixture(t *testing.T, required bool) *identityCreationFixture {
 	t.Helper()
+	// The legacy semantics: the flag is explicitly configured, so it decides
+	// the DNI and the RTN regardless of the settings policy.
+	return newIdentityCreationFixtureWithOverride(t, required, true)
+}
+
+func newIdentityCreationFixtureWithOverride(t *testing.T, required bool, requiredSet bool) *identityCreationFixture {
+	t.Helper()
 	logger.Setup("test")
 	ctx := context.Background()
 
@@ -61,7 +68,7 @@ func newIdentityCreationFixture(t *testing.T, required bool) *identityCreationFi
 
 	identityRepo := newFakeIdentityRepo()
 	service.SetIdentityDocumentService(NewIdentityDocumentService(
-		identityRepo, &fakeContractRepo{}, newIdentityTestStorage(t), nil, required,
+		identityRepo, &fakeContractRepo{}, newIdentityTestStorage(t), nil, required, requiredSet,
 	))
 
 	lot := &models.Lot{

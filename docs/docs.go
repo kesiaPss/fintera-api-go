@@ -5201,6 +5201,74 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/financing/preview": {
+            "get": {
+                "description": "Payment schedule a plan would generate, computed by the same code that builds the real schedule (no auth). Rejects plans the pricing policy would refuse, with the same error codes as contract creation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Public Catalog"
+                ],
+                "summary": "Preview a financing plan",
+                "parameters": [
+                    {
+                        "type": "number",
+                        "description": "Lot price",
+                        "name": "price",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "number",
+                        "description": "Reservation amount credited to the down payment",
+                        "name": "reserve",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Total down payment, reservation included",
+                        "name": "down_payment",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Number of monthly installments",
+                        "name": "payment_term",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "direct (default), bank or cash",
+                        "name": "financing_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Balance due date for bank/cash plans (YYYY-MM-DD)",
+                        "name": "max_payment_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/public/projects": {
             "get": {
                 "description": "Published, active projects with public stats (no auth).",
@@ -8126,6 +8194,15 @@ const docTemplate = `{
                 },
                 "payment_term_min": {
                     "type": "integer"
+                },
+                "require_identity_document": {
+                    "type": "boolean"
+                },
+                "require_income_proof": {
+                    "type": "boolean"
+                },
+                "require_tax_document": {
+                    "type": "boolean"
                 },
                 "reservation_due_days": {
                     "type": "integer"

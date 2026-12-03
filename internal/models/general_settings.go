@@ -13,8 +13,14 @@ const DefaultReservationHoldHours = 48
 // match the defaults the admin portal already sends, so a deployment that
 // upgrades without touching the form keeps its behaviour.
 const (
-	DefaultReservationMinAmount              = 5000
-	DefaultReservationDueDays                = 7
+	DefaultReservationMinAmount = 5000
+	DefaultReservationDueDays   = 7
+	// Document requirements. The portal has always asked for the DNI and the
+	// RTN of the applicant; the income proof stays optional until a deployment
+	// asks for it.
+	DefaultRequireIdentityDocument           = true
+	DefaultRequireTaxDocument                = true
+	DefaultRequireIncomeProof                = false
 	DefaultDownPaymentDueDays                = 14
 	DefaultDownPaymentDueDaysWithReservation = 21
 	DefaultUpcomingReminderDays              = 1
@@ -54,6 +60,9 @@ type GeneralSettings struct {
 	EmailNotificationsEnabled         bool       `gorm:"column:email_notifications_enabled;not null;default:true" json:"email_notifications_enabled"`
 	OverdueRemindersEnabled           bool       `gorm:"column:overdue_reminders_enabled;not null;default:true" json:"overdue_reminders_enabled"`
 	UpcomingReminderDays              int        `gorm:"column:upcoming_reminder_days;not null;default:1" json:"upcoming_reminder_days"`
+	RequireIdentityDocument           bool       `gorm:"column:require_identity_document;not null;default:true" json:"require_identity_document"`
+	RequireTaxDocument                bool       `gorm:"column:require_tax_document;not null;default:true" json:"require_tax_document"`
+	RequireIncomeProof                bool       `gorm:"column:require_income_proof;not null;default:false" json:"require_income_proof"`
 	DefaultCurrency                   string     `gorm:"column:default_currency;size:3;not null;default:'HNL'" json:"default_currency"`
 	DefaultLocale                     string     `gorm:"column:default_locale;size:8;not null;default:'es'" json:"default_locale"`
 	Timezone                          string     `gorm:"column:timezone;size:64;not null;default:'America/Tegucigalpa'" json:"timezone"`
@@ -87,6 +96,9 @@ type GeneralSettingsPatch struct {
 	EmailNotificationsEnabled         *bool      `json:"email_notifications_enabled"`
 	OverdueRemindersEnabled           *bool      `json:"overdue_reminders_enabled"`
 	UpcomingReminderDays              *int       `json:"upcoming_reminder_days"`
+	RequireIdentityDocument           *bool      `json:"require_identity_document"`
+	RequireTaxDocument                *bool      `json:"require_tax_document"`
+	RequireIncomeProof                *bool      `json:"require_income_proof"`
 	DefaultCurrency                   *string    `json:"default_currency"`
 	DefaultLocale                     *string    `json:"default_locale"`
 	Timezone                          *string    `json:"timezone"`
@@ -146,6 +158,15 @@ func (p *GeneralSettingsPatch) Apply(settings *GeneralSettings) {
 	}
 	if p.UpcomingReminderDays != nil {
 		settings.UpcomingReminderDays = *p.UpcomingReminderDays
+	}
+	if p.RequireIdentityDocument != nil {
+		settings.RequireIdentityDocument = *p.RequireIdentityDocument
+	}
+	if p.RequireTaxDocument != nil {
+		settings.RequireTaxDocument = *p.RequireTaxDocument
+	}
+	if p.RequireIncomeProof != nil {
+		settings.RequireIncomeProof = *p.RequireIncomeProof
 	}
 	if p.DefaultCurrency != nil {
 		settings.DefaultCurrency = *p.DefaultCurrency
@@ -219,6 +240,9 @@ func DefaultGeneralSettings() *GeneralSettings {
 		EmailNotificationsEnabled:         DefaultEmailNotificationsEnabled,
 		OverdueRemindersEnabled:           DefaultOverdueRemindersEnabled,
 		UpcomingReminderDays:              DefaultUpcomingReminderDays,
+		RequireIdentityDocument:           DefaultRequireIdentityDocument,
+		RequireTaxDocument:                DefaultRequireTaxDocument,
+		RequireIncomeProof:                DefaultRequireIncomeProof,
 		DefaultCurrency:                   DefaultCurrency,
 		DefaultLocale:                     DefaultLocale,
 		Timezone:                          DefaultTimezone,
@@ -247,6 +271,9 @@ type GeneralSettingsResponse struct {
 	EmailNotificationsEnabled         bool    `json:"email_notifications_enabled"`
 	OverdueRemindersEnabled           bool    `json:"overdue_reminders_enabled"`
 	UpcomingReminderDays              int     `json:"upcoming_reminder_days"`
+	RequireIdentityDocument           bool    `json:"require_identity_document"`
+	RequireTaxDocument                bool    `json:"require_tax_document"`
+	RequireIncomeProof                bool    `json:"require_income_proof"`
 	DefaultCurrency                   string  `json:"default_currency"`
 	DefaultLocale                     string  `json:"default_locale"`
 	Timezone                          string  `json:"timezone"`
@@ -286,6 +313,9 @@ func (s *GeneralSettings) ToResponse() GeneralSettingsResponse {
 		EmailNotificationsEnabled:         s.EmailNotificationsEnabled,
 		OverdueRemindersEnabled:           s.OverdueRemindersEnabled,
 		UpcomingReminderDays:              nonNegative(s.UpcomingReminderDays, DefaultUpcomingReminderDays),
+		RequireIdentityDocument:           s.RequireIdentityDocument,
+		RequireTaxDocument:                s.RequireTaxDocument,
+		RequireIncomeProof:                s.RequireIncomeProof,
 		DefaultCurrency:                   firstNonEmpty(s.DefaultCurrency, DefaultCurrency),
 		DefaultLocale:                     firstNonEmpty(s.DefaultLocale, DefaultLocale),
 		Timezone:                          firstNonEmpty(s.Timezone, DefaultTimezone),
@@ -343,6 +373,9 @@ func (s *GeneralSettings) ToPolicy() SettingsPolicy {
 		EmailNotificationsEnabled:         s.EmailNotificationsEnabled,
 		OverdueRemindersEnabled:           s.OverdueRemindersEnabled,
 		UpcomingReminderDays:              nonNegative(s.UpcomingReminderDays, DefaultUpcomingReminderDays),
+		RequireIdentityDocument:           s.RequireIdentityDocument,
+		RequireTaxDocument:                s.RequireTaxDocument,
+		RequireIncomeProof:                s.RequireIncomeProof,
 		DefaultCurrency:                   firstNonEmpty(s.DefaultCurrency, DefaultCurrency),
 		DefaultLocale:                     firstNonEmpty(s.DefaultLocale, DefaultLocale),
 		Timezone:                          firstNonEmpty(s.Timezone, DefaultTimezone),
@@ -383,6 +416,9 @@ type SettingsPolicy struct {
 	EmailNotificationsEnabled         bool
 	OverdueRemindersEnabled           bool
 	UpcomingReminderDays              int
+	RequireIdentityDocument           bool
+	RequireTaxDocument                bool
+	RequireIncomeProof                bool
 	DefaultCurrency                   string
 	DefaultLocale                     string
 	Timezone                          string
@@ -493,6 +529,9 @@ func defaultSettingsPolicy() SettingsPolicy {
 		EmailNotificationsEnabled:         DefaultEmailNotificationsEnabled,
 		OverdueRemindersEnabled:           DefaultOverdueRemindersEnabled,
 		UpcomingReminderDays:              DefaultUpcomingReminderDays,
+		RequireIdentityDocument:           DefaultRequireIdentityDocument,
+		RequireTaxDocument:                DefaultRequireTaxDocument,
+		RequireIncomeProof:                DefaultRequireIncomeProof,
 		DefaultCurrency:                   DefaultCurrency,
 		DefaultLocale:                     DefaultLocale,
 		Timezone:                          DefaultTimezone,

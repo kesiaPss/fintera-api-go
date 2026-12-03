@@ -157,6 +157,74 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 	return payments, nil
 }
 
+// FinancingPreview is the schedule a plan would generate, without writing
+// anything: the customer portals show it while the buyer tunes the plan, so it
+// must be produced by the same code that generates the real schedule.
+type FinancingPreview struct {
+	Payments []models.Payment
+	Summary  FinancingPreviewSummary
+}
+
+// FinancingPreviewSummary carries the figures the portals print next to the
+// schedule rows.
+type FinancingPreviewSummary struct {
+	PaymentCount  int
+	Price         float64
+	Reserve       float64
+	DownPayment   float64
+	PrimaBalance  float64
+	Financed      float64
+	Monthly       float64
+	Term          int
+	DueDay        int
+	FinancingType string
+}
+
+// Preview builds the schedule for a hypothetical plan. It reuses
+// GenerateSchedule, so a preview can never drift from the schedule the approval
+// would create.
+func (s *PaymentScheduleService) Preview(ctx context.Context, contract *models.Contract) (*FinancingPreview, error) {
+	payments, err := s.GenerateSchedule(ctx, contract)
+	if err != nil {
+		return nil, err
+	}
+
+	price := *contract.Amount
+	reserve := *contract.ReserveAmount
+	downPayment := *contract.DownPayment
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+
+	summary := FinancingPreviewSummary{
+		PaymentCount:  len(payments),
+		Price:         price,
+		Reserve:       reserve,
+		DownPayment:   downPayment,
+		FinancingType: ft,
+		Term:          contract.PaymentTerm,
+	}
+	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
+		summary.Financed = price - reserve
+	} else {
+		summary.Financed = price - downPayment
+		summary.PrimaBalance = downPayment - reserve
+		if summary.PrimaBalance < 0 {
+			summary.PrimaBalance = 0
+		}
+	}
+
+	// The base installment is the recurring one: the schedule puts the
+	// remainder on the first row, so the last row carries the base amount.
+	for i := len(payments) - 1; i >= 0; i-- {
+		if payments[i].PaymentType == models.PaymentTypeInstallment {
+			summary.Monthly = payments[i].Amount
+			summary.DueDay = payments[i].DueDate.Day()
+			break
+		}
+	}
+
+	return &FinancingPreview{Payments: payments, Summary: summary}, nil
+}
+
 // stringPtr returns a pointer to a string
 func stringPtr(s string) *string {
 	return &s

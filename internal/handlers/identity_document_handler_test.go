@@ -165,7 +165,7 @@ func newIdentityTestEnv(t *testing.T, contract *models.Contract, required bool) 
 	store, err := storage.NewLocalStorage(t.TempDir())
 	require.NoError(t, err)
 	repo := newHandlerIdentityRepo()
-	svc := services.NewIdentityDocumentService(repo, &handlerContractRepo{contract: contract}, store, nil, required)
+	svc := services.NewIdentityDocumentService(repo, &handlerContractRepo{contract: contract}, store, nil, required, true)
 	return &identityTestEnv{handler: NewIdentityDocumentHandler(svc), repo: repo, store: store}
 }
 

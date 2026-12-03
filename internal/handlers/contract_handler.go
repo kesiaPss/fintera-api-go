@@ -514,7 +514,7 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 
 	// The requirement is checked before the attachments are written, so a
 	// rejected request leaves no orphan file behind.
-	if err := h.contractService.CheckIdentityRequirement(c.Request.Context(), applicantID, identityUploads); err != nil {
+	if err := h.contractService.CheckIdentityRequirement(c.Request.Context(), applicantID, identityUploads, len(attachments)); err != nil {
 		writeIdentityDocumentError(c, err)
 		return
 	}

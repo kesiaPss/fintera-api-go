@@ -287,6 +287,8 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 		public.Use(middleware.RateLimit(60, time.Minute))
 		{
 			public.GET("/projects", h.Public.ListProjects)
+			// The plan preview the portals show while the buyer tunes the plan.
+			public.GET("/financing/preview", h.Financing.Show)
 			public.GET("/projects/:guid", h.Public.ShowProject)
 			public.GET("/projects/:guid/lots", h.Public.ListLots)
 			public.GET("/projects/:guid/lots/:lot_guid", h.Public.ShowLot)
