@@ -800,6 +800,8 @@ definitions:
         type: string
       authorization_number:
         type: string
+      contract_guid:
+        type: string
       contract_id:
         type: integer
       contract_status:
@@ -945,6 +947,8 @@ definitions:
       approver:
         type: string
       authorization_number:
+        type: string
+      contract_guid:
         type: string
       contract_id:
         type: integer

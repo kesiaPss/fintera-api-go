@@ -8981,6 +8981,9 @@ const docTemplate = `{
                 "authorization_number": {
                     "type": "string"
                 },
+                "contract_guid": {
+                    "type": "string"
+                },
                 "contract_id": {
                     "type": "integer"
                 },
@@ -9201,6 +9204,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "authorization_number": {
+                    "type": "string"
+                },
+                "contract_guid": {
                     "type": "string"
                 },
                 "contract_id": {

@@ -162,6 +162,7 @@ type PaymentResponse struct {
 
 	// Contract details
 	ContractStatus    string  `json:"contract_status,omitempty"`
+	ContractGUID      string  `json:"contract_guid,omitempty"`
 	ApplicantName     string  `json:"applicant_name,omitempty"`
 	ApplicantPhone    string  `json:"applicant_phone,omitempty"`
 	ApplicantIdentity string  `json:"applicant_identity,omitempty"`
@@ -235,6 +236,7 @@ func (p *Payment) ToResponse() PaymentResponse {
 	// Add contract details if available
 	if p.Contract.ID != 0 {
 		resp.ContractStatus = p.Contract.Status
+		resp.ContractGUID = p.Contract.GUID
 
 		// Add applicant user details
 		if p.Contract.ApplicantUser.ID != 0 {
