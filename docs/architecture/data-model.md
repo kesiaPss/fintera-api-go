@@ -245,6 +245,15 @@ Singleton row (`id = 1`) with the deployment-wide customer settings:
   default `14` (1–365). Same business-calendar rule.
 - `down_payment_due_days_with_reservation` — down-payment due window when the
   contract carries a reservation amount, default `21` (1–365).
+- `down_payment_min_percent` / `down_payment_max_percent` — admissible prima
+  window as a percentage of the lot price, defaults `20` / `80`
+  (`0 < min < max ≤ 100`). Enforced on direct contract creation and
+  schedule-changing patches.
+- `reservation_min_percent` — minimum reservation as a percentage of the
+  prima, default `50` (0–100). The reservation is an advance applied to the
+  prima, so it can never exceed it.
+- `payment_term_min` / `payment_term_max` — admissible direct-financing term
+  range in months, defaults `3` / `24` (`1 ≤ min ≤ max ≤ 360`).
 - `email_notifications_enabled` — deployment-wide switch for customer
   notification emails, default `true`. Applied on top of the per-user
   `users.email_notifications` opt-out and the `ENABLE_EMAIL_NOTIFICATIONS`

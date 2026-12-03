@@ -310,6 +310,19 @@ func TestValidatePolicyFields(t *testing.T) {
 			s.DownPaymentDueDays = 10
 			s.DownPaymentDueDaysWithReservation = 7
 		}, ErrInvalidPaymentWindow},
+		{"prima minimum not below maximum", func(s *models.GeneralSettings) {
+			s.DownPaymentMinPercent = 90
+			s.DownPaymentMaxPercent = 80
+		}, ErrInvalidPercentRange},
+		{"prima minimum zero", func(s *models.GeneralSettings) { s.DownPaymentMinPercent = 0 }, ErrInvalidPercentRange},
+		{"prima maximum above one hundred", func(s *models.GeneralSettings) { s.DownPaymentMaxPercent = 101 }, ErrInvalidPercentRange},
+		{"reserve percent zero", func(s *models.GeneralSettings) { s.ReservationMinPercent = 0 }, ErrInvalidReservationPercent},
+		{"reserve percent above one hundred", func(s *models.GeneralSettings) { s.ReservationMinPercent = 150 }, ErrInvalidReservationPercent},
+		{"term minimum below one", func(s *models.GeneralSettings) { s.PaymentTermMin = 0 }, ErrInvalidPaymentTermRange},
+		{"term minimum above maximum", func(s *models.GeneralSettings) {
+			s.PaymentTermMin = 30
+			s.PaymentTermMax = 24
+		}, ErrInvalidPaymentTermRange},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -460,6 +473,11 @@ func withPolicyDefaults(s models.GeneralSettings) *models.GeneralSettings {
 	s.ReservationDueDays = def.ReservationDueDays
 	s.DownPaymentDueDays = def.DownPaymentDueDays
 	s.DownPaymentDueDaysWithReservation = def.DownPaymentDueDaysWithReservation
+	s.DownPaymentMinPercent = def.DownPaymentMinPercent
+	s.DownPaymentMaxPercent = def.DownPaymentMaxPercent
+	s.PaymentTermMin = def.PaymentTermMin
+	s.PaymentTermMax = def.PaymentTermMax
+	s.ReservationMinPercent = def.ReservationMinPercent
 	s.UpcomingReminderDays = def.UpcomingReminderDays
 	s.DefaultCurrency = def.DefaultCurrency
 	s.DefaultLocale = def.DefaultLocale

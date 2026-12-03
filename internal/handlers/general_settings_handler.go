@@ -45,6 +45,11 @@ type generalSettingsUpdateRequest struct {
 	ReservationDueDays                *int     `json:"reservation_due_days"`
 	DownPaymentDueDays                *int     `json:"down_payment_due_days"`
 	DownPaymentDueDaysWithReservation *int     `json:"down_payment_due_days_with_reservation"`
+	DownPaymentMinPercent             *float64 `json:"down_payment_min_percent"`
+	DownPaymentMaxPercent             *float64 `json:"down_payment_max_percent"`
+	PaymentTermMin                    *int     `json:"payment_term_min"`
+	PaymentTermMax                    *int     `json:"payment_term_max"`
+	ReservationMinPercent             *float64 `json:"reservation_min_percent"`
 	EmailNotificationsEnabled         *bool    `json:"email_notifications_enabled"`
 	OverdueRemindersEnabled           *bool    `json:"overdue_reminders_enabled"`
 	UpcomingReminderDays              *int     `json:"upcoming_reminder_days"`
@@ -66,6 +71,9 @@ func isSettingsValidationError(err error) bool {
 		errors.Is(err, services.ErrInvalidHoldHours) ||
 		errors.Is(err, services.ErrInvalidMinAmount) ||
 		errors.Is(err, services.ErrInvalidPaymentWindow) ||
+		errors.Is(err, services.ErrInvalidPercentRange) ||
+		errors.Is(err, services.ErrInvalidReservationPercent) ||
+		errors.Is(err, services.ErrInvalidPaymentTermRange) ||
 		errors.Is(err, services.ErrInvalidReminderDays) ||
 		errors.Is(err, services.ErrInvalidDefaultCurrency) ||
 		errors.Is(err, services.ErrInvalidDefaultLocale) ||
@@ -114,6 +122,11 @@ func (h *GeneralSettingsHandler) Update(c *gin.Context) {
 		ReservationDueDays:                req.ReservationDueDays,
 		DownPaymentDueDays:                req.DownPaymentDueDays,
 		DownPaymentDueDaysWithReservation: req.DownPaymentDueDaysWithReservation,
+		DownPaymentMinPercent:             req.DownPaymentMinPercent,
+		DownPaymentMaxPercent:             req.DownPaymentMaxPercent,
+		PaymentTermMin:                    req.PaymentTermMin,
+		PaymentTermMax:                    req.PaymentTermMax,
+		ReservationMinPercent:             req.ReservationMinPercent,
 		EmailNotificationsEnabled:         req.EmailNotificationsEnabled,
 		OverdueRemindersEnabled:           req.OverdueRemindersEnabled,
 		UpcomingReminderDays:              req.UpcomingReminderDays,

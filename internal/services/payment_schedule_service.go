@@ -85,8 +85,11 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 		payments = append(payments, reservationPayment)
 	}
 
-	// 2. Down payment (if down payment > 0)
-	if *contract.DownPayment > 0 {
+	// 2. Down payment (if the prima has a balance left after the reserve)
+	// The reservation is an advance applied to the prima, so only the
+	// difference is due at signing.
+	downPaymentAmount := *contract.DownPayment - *contract.ReserveAmount
+	if downPaymentAmount > 0 {
 		// A reservation usually means the customer already paid part of the
 		// down payment, so the remaining balance gets a wider window.
 		downPaymentDays := policy.DownPaymentDueDays
@@ -95,7 +98,7 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 		}
 		downPayment := models.Payment{
 			ContractID:  contract.ID,
-			Amount:      *contract.DownPayment,
+			Amount:      downPaymentAmount,
 			DueDate:     now.AddDate(0, 0, downPaymentDays),
 			Status:      models.PaymentStatusPending,
 			PaymentType: models.PaymentTypeDownPayment,
@@ -104,9 +107,9 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 		payments = append(payments, downPayment)
 	}
 
-	// 3. Calculate installments
-	totalPaid := *contract.ReserveAmount + *contract.DownPayment
-	remainingAmount := *contract.Amount - totalPaid
+	// 3. Calculate installments. The reserve already counts inside the prima,
+	// so the financed base subtracts the prima only.
+	remainingAmount := *contract.Amount - *contract.DownPayment
 
 	if remainingAmount > 0 && contract.PaymentTerm > 0 {
 		// Avoid cents in installments: Use Floor to get a round number for base installments

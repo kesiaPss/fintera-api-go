@@ -678,6 +678,57 @@ func TestContractHandler_Update(t *testing.T) {
 		assert.Empty(t, contractRepo.updated)
 	})
 
+	pricedContract := func() *models.Contract {
+		amount, down, reserve := 100000.0, 30000.0, 20000.0
+		return &models.Contract{
+			ID:            7,
+			Status:        models.ContractStatusPending,
+			FinancingType: models.FinancingTypeDirect,
+			Amount:        &amount,
+			DownPayment:   &down,
+			ReserveAmount: &reserve,
+			PaymentTerm:   12,
+		}
+	}
+
+	pricingCases := []struct {
+		name     string
+		body     string
+		wantCode string
+	}{
+		{"reserve above the prima", `{"reserve_amount":40000}`, "RESERVE_ABOVE_DOWN_PAYMENT"},
+		{"reserve below the prima percent", `{"reserve_amount":10000}`, "RESERVE_BELOW_MINIMUM_PERCENT"},
+		{"prima below the minimum percent", `{"down_payment":10000}`, "DOWN_PAYMENT_BELOW_MINIMUM"},
+		{"prima above the maximum percent", `{"down_payment":95000}`, "DOWN_PAYMENT_ABOVE_MAXIMUM"},
+		{"term above the maximum", `{"payment_term":30}`, "PAYMENT_TERM_OUT_OF_RANGE"},
+	}
+	for _, tc := range pricingCases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+			contractRepo.byID = pricedContract()
+
+			c, w := contractTestContext(http.MethodPatch, tc.body, params, 1, "admin")
+			handler.Update(c)
+
+			assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			var body map[string]any
+			assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.Equal(t, tc.wantCode, body["code"])
+			assert.Empty(t, contractRepo.updated)
+		})
+	}
+
+	t.Run("valid schedule update passes pricing", func(t *testing.T) {
+		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+		contractRepo.byID = pricedContract()
+
+		c, w := contractTestContext(http.MethodPatch, `{"reserve_amount":25000}`, params, 1, "admin")
+		handler.Update(c)
+
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Len(t, contractRepo.updated, 1)
+	})
+
 	t.Run("invalid max payment date", func(t *testing.T) {
 		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
 		contractRepo.byID = &models.Contract{ID: 7, Status: models.ContractStatusPending, FinancingType: models.FinancingTypeBank}

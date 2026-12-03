@@ -73,6 +73,35 @@ Reservation creation rejects an amount below the configured
 `code` is the contract; clients localise the message from `code` and
 `min_amount` instead of parsing `error`.
 
+### Reservation-pricing rules
+
+A reservation is an **advance applied to the prima** (the down payment), which
+stores the total prima with the reserve inside it. For direct financing the
+API derives the schedule from:
+
+```
+saldo_prima      = prima_total − reserva
+monto_financiado = precio_lote − prima_total
+cuota_mensual    = monto_financiado / plazo
+```
+
+Contract creation and schedule-changing patches enforce the configured policy
+and answer `400` with a stable `code` plus the offending limit:
+
+| Code | Extra fields | Rule |
+| --- | --- | --- |
+| `DOWN_PAYMENT_BELOW_MINIMUM` | `min_percent`, `min_amount` | prima ≥ `down_payment_min_percent`% of price |
+| `DOWN_PAYMENT_ABOVE_MAXIMUM` | `max_percent`, `max_amount` | prima ≤ `down_payment_max_percent`% of price |
+| `RESERVE_BELOW_MINIMUM_PERCENT` | `min_percent`, `min_amount` | reserve ≥ `reservation_min_percent`% of the prima |
+| `RESERVE_ABOVE_DOWN_PAYMENT` | `down_payment` | reserve ≤ prima (it is part of it) |
+| `PAYMENT_TERM_OUT_OF_RANGE` | `payment_term_min`, `payment_term_max` | term within `[payment_term_min, payment_term_max]` |
+| `RESERVE_AMOUNT_BELOW_MINIMUM` | `min_amount` | reserve ≥ `reservation_min_amount` (creation) |
+
+Bank and cash contracts carry no prima; they keep only the pre-existing
+reservation checks. `PUT /api/v1/settings` validates the new keys:
+`0 < down_payment_min_percent < down_payment_max_percent ≤ 100`,
+`0 < reservation_min_percent ≤ 100` and `1 ≤ payment_term_min ≤ payment_term_max`.
+
 ## RBAC
 
 Role middleware lives in `internal/middleware/auth.go`:

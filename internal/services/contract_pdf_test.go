@@ -136,7 +136,9 @@ func TestPrepareContractPDFData(t *testing.T) {
 	assert.Equal(t, "L 1,125,000.00", data.Financial.Amount)
 	assert.Equal(t, "L 5,000.00", data.Financial.Reserve)
 	assert.Equal(t, "L 120,000.00", data.Financial.DownPayment)
-	assert.Equal(t, "L 1,000,000.00", data.Financial.Financed)
+	// The reserve is an advance on the prima, so the financed amount subtracts
+	// the prima only: 1,125,000 - 120,000.
+	assert.Equal(t, "L 1,005,000.00", data.Financial.Financed)
 	assert.Equal(t, "L 1,000,000.00", data.Financial.Balance)
 	assert.Equal(t, "L 11,358.00", data.Financial.Monthly)
 	assert.Equal(t, "84 meses", data.Financial.PaymentTerm)
