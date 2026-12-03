@@ -285,19 +285,21 @@ func TestPaymentRepository_ListSearchMatchesPaymentIDSQL(t *testing.T) {
 	query := NewListQuery()
 	query.Filters["search_term"] = " #42 "
 
-	// Nine text matches plus the exact payment ID.
-	countArgs := make([]driver.Value, 0, 10)
-	for range 9 {
+	// Eleven text matches (name, email, phone, identity, description, lot
+	// name/address, project name/address, contract id and guid) plus the
+	// exact payment ID.
+	countArgs := make([]driver.Value, 0, 12)
+	for range 11 {
 		countArgs = append(countArgs, "%42%")
 	}
 	countArgs = append(countArgs, uint(42))
 
-	mock.ExpectQuery(`COALESCE\(payments\.description, ''\) ILIKE \$5 OR lots\.name ILIKE \$6.*projects\.address ILIKE \$9 OR payments\.id = \$10`).
+	mock.ExpectQuery(`COALESCE\(payments\.description, ''\) ILIKE \$5 OR lots\.name ILIKE \$6.*contracts\.guid ILIKE \$11 OR payments\.id = \$12`).
 		WithArgs(countArgs...).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
 	selectArgs := append(append([]driver.Value{}, countArgs...), sqlmock.AnyArg())
-	mock.ExpectQuery(`JOIN contracts ON contracts\.id = payments\.contract_id JOIN users ON users\.id = contracts\.applicant_user_id.*payments\.id = \$10`).
+	mock.ExpectQuery(`JOIN contracts ON contracts\.id = payments\.contract_id JOIN users ON users\.id = contracts\.applicant_user_id.*payments\.id = \$12`).
 		WithArgs(selectArgs...).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
@@ -317,12 +319,12 @@ func TestPaymentRepository_ListTextSearchDoesNotMatchPaymentIDSQL(t *testing.T) 
 	query.Filters["search_term"] = "Ana"
 
 	term := "%Ana%"
-	countArgs := make([]driver.Value, 0, 9)
-	for range 9 {
+	countArgs := make([]driver.Value, 0, 11)
+	for range 11 {
 		countArgs = append(countArgs, term)
 	}
 
-	mock.ExpectQuery(`users\.full_name ILIKE \$1 OR users\.email ILIKE \$2.*projects\.address ILIKE \$9`).
+	mock.ExpectQuery(`users\.full_name ILIKE \$1 OR users\.email ILIKE \$2.*contracts\.guid ILIKE \$11`).
 		WithArgs(countArgs...).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
@@ -337,6 +339,58 @@ func TestPaymentRepository_ListTextSearchDoesNotMatchPaymentIDSQL(t *testing.T) 
 	assert.Empty(t, payments)
 	assert.Equal(t, int64(0), total)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPaymentRepository_ListSearchTermIncludesContractIDAndGUID(t *testing.T) {
+	cases := []struct {
+		name    string
+		search  string
+		numeric bool
+	}{
+		{name: "term=135", search: "135", numeric: true},
+		{name: "term=guid", search: "ab00d37c-0000-0000-0000-000000000000"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock := setupMockDB(t)
+			repo := NewPaymentRepository(db)
+
+			query := NewListQuery()
+			query.Filters["search_term"] = tc.search
+			term := "%" + tc.search + "%"
+
+			// Eleven text matches (name, email, phone, identity, description,
+			// lot name/address, project name/address, contract id and guid).
+			countArgs := make([]driver.Value, 0, 11)
+			for range 11 {
+				countArgs = append(countArgs, term)
+			}
+			// A numeric term also matches the payment id exactly.
+			if tc.numeric {
+				countArgs = append(countArgs, uint(135))
+			}
+
+			// The search predicate must cover the contract numeric id (cast to
+			// text) and the contract guid.
+			mock.ExpectQuery(`SELECT count\(\*\).*JOIN contracts ON contracts\.id = payments\.contract_id.*contracts\.id::text ILIKE \$10 OR contracts\.guid ILIKE \$11`).
+				WithArgs(countArgs...).
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+
+			selectArgs := append(append([]driver.Value{}, countArgs...), sqlmock.AnyArg())
+			mock.ExpectQuery(`SELECT payments\.\* FROM "payments" JOIN contracts ON contracts\.id = payments\.contract_id.*` +
+				`contracts\.id::text ILIKE \$10 OR contracts\.guid ILIKE \$11`).
+				WithArgs(selectArgs...).
+				WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+			payments, total, err := repo.List(context.Background(), query)
+
+			require.NoError(t, err)
+			assert.Empty(t, payments)
+			assert.Equal(t, int64(0), total)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }
 
 func TestContractRepository_StreamForCommissionsKeysetsWithCursor(t *testing.T) {

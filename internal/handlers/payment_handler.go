@@ -50,6 +50,7 @@ func (h *PaymentHandler) saveReceipt(file multipart.File, header *multipart.File
 // @Param page query int false "Page number" default(1)
 // @Param per_page query int false "Items per page" default(20)
 // @Param status query string false "Filter by status"
+// @Param search_term query string false "Search by applicant name, email, phone, identity, payment description, lot, project, or contract id/guid"
 // @Success 200 {object} map[string]interface{}
 // @Security BearerAuth
 // @Router /payments [get]

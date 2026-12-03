@@ -3314,6 +3314,11 @@ paths:
         in: query
         name: status
         type: string
+      - description: Search by applicant name, email, phone, identity, payment description,
+          lot, project, or contract id/guid
+        in: query
+        name: search_term
+        type: string
       produces:
       - application/json
       responses:
