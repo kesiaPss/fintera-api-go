@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1051,16 +1052,28 @@ func (r *paymentRepository) List(ctx context.Context, query *ListQuery) ([]model
 		}
 	}
 
-	// Apply search filter if provided (case-insensitive across multiple fields)
-	if search := query.Filters["search_term"]; search != "" {
+	// Apply search filter if provided (case-insensitive across multiple fields).
+	// A numeric term also matches the payment ID exactly, so "#42" finds payment
+	// 42 without also returning 420 or 142.
+	if rawSearch := query.Filters["search_term"]; rawSearch != "" {
+		search := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawSearch), "#"))
+		if search == "" {
+			return nil, 0, nil
+		}
 		term := "%" + search + "%"
+		where := "(users.full_name ILIKE ? OR users.email ILIKE ? OR users.phone ILIKE ? OR users.identity ILIKE ? OR " +
+			"COALESCE(payments.description, '') ILIKE ? OR lots.name ILIKE ? OR COALESCE(lots.address, '') ILIKE ? OR " +
+			"projects.name ILIKE ? OR projects.address ILIKE ?)"
+		args := []interface{}{term, term, term, term, term, term, term, term, term}
+		if paymentID, err := strconv.ParseUint(search, 10, 64); err == nil {
+			where = where[:len(where)-1] + " OR payments.id = ?)"
+			args = append(args, uint(paymentID))
+		}
 		db = db.Joins("JOIN contracts ON contracts.id = payments.contract_id").
 			Joins("JOIN users ON users.id = contracts.applicant_user_id").
 			Joins("JOIN lots ON lots.id = contracts.lot_id").
 			Joins("JOIN projects ON projects.id = lots.project_id").
-			Where("(users.full_name ILIKE ? OR users.email ILIKE ? OR users.phone ILIKE ? OR users.identity ILIKE ? OR "+
-				"COALESCE(payments.description, '') ILIKE ? OR lots.name ILIKE ? OR COALESCE(lots.address, '') ILIKE ? OR "+
-				"projects.name ILIKE ? OR projects.address ILIKE ?)", term, term, term, term, term, term, term, term, term)
+			Where(where, args...)
 	}
 
 	// Clone the database session for count to avoid affecting the main query
