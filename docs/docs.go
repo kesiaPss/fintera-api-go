@@ -8100,6 +8100,12 @@ const docTemplate = `{
                 "down_payment_due_days_with_reservation": {
                     "type": "integer"
                 },
+                "down_payment_max_percent": {
+                    "type": "number"
+                },
+                "down_payment_min_percent": {
+                    "type": "number"
+                },
                 "email_notifications_enabled": {
                     "type": "boolean"
                 },
@@ -8115,6 +8121,12 @@ const docTemplate = `{
                 "overdue_reminders_enabled": {
                     "type": "boolean"
                 },
+                "payment_term_max": {
+                    "type": "integer"
+                },
+                "payment_term_min": {
+                    "type": "integer"
+                },
                 "reservation_due_days": {
                     "type": "integer"
                 },
@@ -8122,6 +8134,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "reservation_min_amount": {
+                    "type": "number"
+                },
+                "reservation_min_percent": {
                     "type": "number"
                 },
                 "support_email": {
