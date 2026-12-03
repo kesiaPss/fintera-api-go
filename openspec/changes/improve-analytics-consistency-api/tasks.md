@@ -6,6 +6,7 @@
 ## 2. Payments stats aging
 
 - [x] 2.1 Extend `PaymentStats` with `overdue.aging` (days_30/days_60/days_90_plus: amount, installments, clients), `overdue.previous_month_total` and `overdue.top_clients` {count, share}, reusing the shared aging-boundary helper extracted from `overdueBucketForDays`; verify with tests: bucket sums equal `total_overdue`, zero-overdue yields three zero buckets, fewer than three clients caps `top_clients.count`.
+- [x] 2.2 Add `previous_amount` to each aging bucket (capital at the end of the previous calendar month, same predicate as `previous_month_total`) so the UI can describe how the 90+ bucket moved; verify with a test that the bucket's previous amounts reconcile with `previous_month_total`.
 
 ## 3. Performance redefinition
 

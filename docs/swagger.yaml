@@ -1312,6 +1312,8 @@ definitions:
         type: integer
       installments:
         type: integer
+      previous_amount:
+        type: number
     type: object
   repository.OverdueStats:
     properties:

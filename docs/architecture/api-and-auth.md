@@ -220,8 +220,9 @@ year filters bypass `analytics_cache`).
   has no data, in which case the percentage is 0). `weekly_performance` was
   removed.
 - `GET /payments/stats` adds `overdue.aging` (`days_30`, `days_60`,
-  `days_90_plus`, each with `amount`, `installments` and `clients`, on the
-  capital basis so the buckets sum to `total_overdue`),
+  `days_90_plus`, each with `amount`, `previous_amount`, `installments` and
+  `clients`, on the capital basis so the current buckets sum to `total_overdue`
+  and the previous ones to `previous_month_total`),
   `overdue.previous_month_total` and `overdue.top_clients` (`count`, `share`)
   concentration. Bucket boundaries are shared with the overdue export.
 

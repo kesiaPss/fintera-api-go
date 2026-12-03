@@ -851,11 +851,13 @@ type OverdueAging struct {
 }
 
 // OverdueAgingBucket is one aging bucket on the capital basis, so the three
-// amounts sum to total_overdue.
+// amounts sum to total_overdue. PreviousAmount is the same bucket measured at
+// the end of the previous calendar month, the source of each bucket's delta.
 type OverdueAgingBucket struct {
-	Amount       float64 `json:"amount"`
-	Installments int64   `json:"installments"`
-	Clients      int64   `json:"clients"`
+	Amount         float64 `json:"amount"`
+	PreviousAmount float64 `json:"previous_amount"`
+	Installments   int64   `json:"installments"`
+	Clients        int64   `json:"clients"`
 }
 
 // OverdueTopClients reports how concentrated the overdue balance is: Count is
@@ -1569,7 +1571,23 @@ func (r *paymentRepository) GetMonthlyStats(ctx context.Context) (*PaymentStats,
 		return nil, err
 	}
 
-	stats.Overdue = buildOverdueStats(agingRows, stats.TotalOverdue, previousMonthTotal, time.Now())
+	now := time.Now()
+	stats.Overdue = buildOverdueStats(agingRows, stats.TotalOverdue, previousMonthTotal, now)
+
+	// 9. Previous-month aging rows: the same predicate as previousMonthTotal,
+	// so each bucket's PreviousAmount reconciles with that headline.
+	var previousAgingRows []overdueAgingRow
+	if err := r.db.WithContext(ctx).
+		Model(&models.Payment{}).
+		Select("payments.amount, payments.due_date").
+		Where("payments.due_date < date_trunc('month', CURRENT_DATE)").
+		Where("payments.status = ? OR (payments.status = ? AND (payments.payment_date IS NULL OR payments.payment_date >= date_trunc('month', CURRENT_DATE)))",
+			models.PaymentStatusPending, models.PaymentStatusPaid).
+		Scan(&previousAgingRows).Error; err != nil {
+		return nil, err
+	}
+	cutoff := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	fillPreviousAging(stats.Overdue, previousAgingRows, cutoff.AddDate(0, 0, -1))
 
 	return stats, nil
 }
@@ -1639,6 +1657,31 @@ func buildOverdueStats(rows []overdueAgingRow, totalOverdue, previousMonthTotal 
 	}
 
 	return stats
+}
+
+// fillPreviousAging classifies the previous-month overdue rows into the same
+// three buckets at ref (the last day of the previous month) and stores their
+// capital as PreviousAmount, so clients can describe how each bucket moved.
+func fillPreviousAging(stats *OverdueStats, rows []overdueAgingRow, ref time.Time) {
+	targets := [3]*OverdueAgingBucket{
+		&stats.Aging.Days30,
+		&stats.Aging.Days60,
+		&stats.Aging.Days90Plus,
+	}
+	for _, row := range rows {
+		days := models.BusinessDayDiff(row.DueDate, ref)
+		if days < 1 {
+			days = 1
+		}
+		index := 2
+		switch models.AgingBucketIndex(days) {
+		case models.AgingBucketOneToThirty:
+			index = 0
+		case models.AgingBucketThirtyOneToSixty:
+			index = 1
+		}
+		targets[index].PreviousAmount += row.Amount
+	}
 }
 
 func (r *paymentRepository) FindByUserID(ctx context.Context, userID uint) ([]models.Payment, error) {
