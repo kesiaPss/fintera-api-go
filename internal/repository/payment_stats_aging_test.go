@@ -109,6 +109,25 @@ func dueOffsetDays(now time.Time, days int) time.Time {
 	return now.AddDate(0, 0, -days)
 }
 
+func TestFillPreviousAging_ClassifiesAtPreviousMonthEnd(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	ref := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
+	stats := buildOverdueStats(nil, 0, 900, now)
+	fillPreviousAging(stats, []overdueAgingRow{
+		{Amount: 100, DueDate: now.AddDate(0, 0, -10)},
+		{Amount: 200, DueDate: now.AddDate(0, 0, -45)},
+		{Amount: 600, DueDate: now.AddDate(0, 0, -120)},
+	}, ref)
+
+	assert.InDelta(t, 100.0, stats.Aging.Days30.PreviousAmount, 1e-9)
+	assert.InDelta(t, 200.0, stats.Aging.Days60.PreviousAmount, 1e-9)
+	assert.InDelta(t, 600.0, stats.Aging.Days90Plus.PreviousAmount, 1e-9)
+	// The buckets reconcile with previous_month_total.
+	assert.InDelta(t, 900.0,
+		stats.Aging.Days30.PreviousAmount+stats.Aging.Days60.PreviousAmount+stats.Aging.Days90Plus.PreviousAmount, 1e-9)
+}
+
 func TestGetMonthlyStats_OverdueAging(t *testing.T) {
 	db, mock := setupMockDB(t)
 	repo := NewPaymentRepository(db)
@@ -155,6 +174,13 @@ func TestGetMonthlyStats_OverdueAging(t *testing.T) {
 		WithArgs(models.PaymentStatusPending, models.PaymentStatusPaid).
 		WillReturnRows(sqlmock.NewRows([]string{"coalesce"}).AddRow(500))
 
+	// Previous-month aging rows, the source of each bucket's PreviousAmount.
+	mock.ExpectQuery(`SELECT payments\.amount, payments\.due_date FROM "payments" WHERE`).
+		WithArgs(models.PaymentStatusPending, models.PaymentStatusPaid).
+		WillReturnRows(sqlmock.NewRows([]string{"amount", "due_date"}).
+			AddRow(50, now.AddDate(0, 0, -10)).
+			AddRow(450, now.AddDate(0, 0, -120)))
+
 	stats, err := repo.GetMonthlyStats(context.Background())
 
 	require.NoError(t, err)
@@ -166,6 +192,8 @@ func TestGetMonthlyStats_OverdueAging(t *testing.T) {
 	assert.InDelta(t, stats.TotalOverdue,
 		stats.Overdue.Aging.Days30.Amount+stats.Overdue.Aging.Days60.Amount+stats.Overdue.Aging.Days90Plus.Amount, 1e-9)
 	assert.Equal(t, 500.0, stats.Overdue.PreviousMonthTotal)
+	assert.InDelta(t, 50.0, stats.Overdue.Aging.Days30.PreviousAmount, 1e-9)
+	assert.InDelta(t, 450.0, stats.Overdue.Aging.Days90Plus.PreviousAmount, 1e-9)
 	// Two clients hold the whole balance: count is the real number, share 100.
 	assert.Equal(t, 2, stats.Overdue.TopClients.Count)
 	assert.InDelta(t, 100.0, stats.Overdue.TopClients.Share, 0.1)

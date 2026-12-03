@@ -9756,6 +9756,9 @@ const docTemplate = `{
                 },
                 "installments": {
                     "type": "integer"
+                },
+                "previous_amount": {
+                    "type": "number"
                 }
             }
         },

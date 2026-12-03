@@ -9,17 +9,25 @@ never disagree.
 ### Requirement: Overdue aging buckets on payments stats
 
 `GET /api/v1/payments/stats` SHALL return `overdue.aging` with `days_30`,
-`days_60` and `days_90_plus`, each carrying `amount`, `installments` and
-`clients`. Bucket boundaries SHALL reuse the overdue report's aging
-boundaries (1–30, 31–60, 61–90, 90+; 61–90 folded into `days_90_plus`
-together with 90+). The bucket amounts SHALL be overdue capital and SHALL
-sum to `total_overdue`.
+`days_60` and `days_90_plus`, each carrying `amount`, `previous_amount`,
+`installments` and `clients`. Bucket boundaries SHALL reuse the overdue
+report's aging boundaries (1–30, 31–60, 61–90, 90+; 61–90 folded into
+`days_90_plus` together with 90+). The bucket amounts SHALL be overdue capital
+and SHALL sum to `total_overdue`; `previous_amount` SHALL be the same bucket
+measured at the end of the previous calendar month and SHALL sum to
+`previous_month_total`.
 
 #### Scenario: Buckets sum to the total
 
 - **WHEN** payments are overdue by 10, 45 and 120 days
 - **THEN** they land in `days_30`, `days_60` and `days_90_plus` and the three
   amounts sum to `total_overdue`
+
+#### Scenario: Previous-month bucket source
+
+- **WHEN** the previous month-end had 50 in the 1–30 bucket and 450 in 90+
+- **THEN** `days_30.previous_amount` is 50 and `days_90_plus.previous_amount`
+  is 450, and their sum is the `previous_month_total`
 
 #### Scenario: Nothing overdue
 
