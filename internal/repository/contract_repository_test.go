@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"testing"
 	"time"
@@ -267,6 +268,67 @@ func TestPaymentRepository_ListProjectAndSellerScopeJoinSQL(t *testing.T) {
 	// Empty page: preloads are skipped, so exactly two queries run.
 	mock.ExpectQuery(`SELECT payments\.\* FROM "payments" JOIN contracts AS rep_c ON rep_c\.id = payments\.contract_id JOIN lots AS rep_l ON rep_l\.id = rep_c\.lot_id.*\(rep_c\.seller_id = \$2 OR rep_c\.creator_id = \$3\).*AND rep_l\.project_id = \$4`).
 		WithArgs(models.PaymentStatusPaid, "12", "12", "7", sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	payments, total, err := repo.List(context.Background(), query)
+
+	require.NoError(t, err)
+	assert.Empty(t, payments)
+	assert.Equal(t, int64(0), total)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPaymentRepository_ListSearchMatchesPaymentIDSQL(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewPaymentRepository(db)
+
+	query := NewListQuery()
+	query.Filters["search_term"] = " #42 "
+
+	// Nine text matches plus the exact payment ID.
+	countArgs := make([]driver.Value, 0, 10)
+	for range 9 {
+		countArgs = append(countArgs, "%42%")
+	}
+	countArgs = append(countArgs, uint(42))
+
+	mock.ExpectQuery(`COALESCE\(payments\.description, ''\) ILIKE \$5 OR lots\.name ILIKE \$6.*projects\.address ILIKE \$9 OR payments\.id = \$10`).
+		WithArgs(countArgs...).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+
+	selectArgs := append(append([]driver.Value{}, countArgs...), sqlmock.AnyArg())
+	mock.ExpectQuery(`JOIN contracts ON contracts\.id = payments\.contract_id JOIN users ON users\.id = contracts\.applicant_user_id.*payments\.id = \$10`).
+		WithArgs(selectArgs...).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	payments, total, err := repo.List(context.Background(), query)
+
+	require.NoError(t, err)
+	assert.Empty(t, payments)
+	assert.Equal(t, int64(0), total)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPaymentRepository_ListTextSearchDoesNotMatchPaymentIDSQL(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewPaymentRepository(db)
+
+	query := NewListQuery()
+	query.Filters["search_term"] = "Ana"
+
+	term := "%Ana%"
+	countArgs := make([]driver.Value, 0, 9)
+	for range 9 {
+		countArgs = append(countArgs, term)
+	}
+
+	mock.ExpectQuery(`users\.full_name ILIKE \$1 OR users\.email ILIKE \$2.*projects\.address ILIKE \$9`).
+		WithArgs(countArgs...).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+
+	selectArgs := append(append([]driver.Value{}, countArgs...), sqlmock.AnyArg())
+	mock.ExpectQuery(`SELECT payments\.\* FROM "payments" JOIN contracts ON contracts\.id = payments\.contract_id`).
+		WithArgs(selectArgs...).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	payments, total, err := repo.List(context.Background(), query)
