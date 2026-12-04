@@ -15,12 +15,10 @@ const DefaultReservationHoldHours = 48
 const (
 	DefaultReservationMinAmount = 5000
 	DefaultReservationDueDays   = 7
-	// Document requirements. The portal has always asked for the DNI and the
-	// RTN of the applicant; the income proof stays optional until a deployment
-	// asks for it.
+	// Document requirements. The portal asks for the DNI and the RTN of the
+	// applicant when the deployment enables them.
 	DefaultRequireIdentityDocument           = true
 	DefaultRequireTaxDocument                = true
-	DefaultRequireIncomeProof                = false
 	DefaultDownPaymentDueDays                = 14
 	DefaultDownPaymentDueDaysWithReservation = 21
 	DefaultUpcomingReminderDays              = 1
@@ -62,7 +60,6 @@ type GeneralSettings struct {
 	UpcomingReminderDays              int        `gorm:"column:upcoming_reminder_days;not null;default:1" json:"upcoming_reminder_days"`
 	RequireIdentityDocument           bool       `gorm:"column:require_identity_document;not null;default:true" json:"require_identity_document"`
 	RequireTaxDocument                bool       `gorm:"column:require_tax_document;not null;default:true" json:"require_tax_document"`
-	RequireIncomeProof                bool       `gorm:"column:require_income_proof;not null;default:false" json:"require_income_proof"`
 	DefaultCurrency                   string     `gorm:"column:default_currency;size:3;not null;default:'HNL'" json:"default_currency"`
 	DefaultLocale                     string     `gorm:"column:default_locale;size:8;not null;default:'es'" json:"default_locale"`
 	Timezone                          string     `gorm:"column:timezone;size:64;not null;default:'America/Tegucigalpa'" json:"timezone"`
@@ -98,7 +95,6 @@ type GeneralSettingsPatch struct {
 	UpcomingReminderDays              *int       `json:"upcoming_reminder_days"`
 	RequireIdentityDocument           *bool      `json:"require_identity_document"`
 	RequireTaxDocument                *bool      `json:"require_tax_document"`
-	RequireIncomeProof                *bool      `json:"require_income_proof"`
 	DefaultCurrency                   *string    `json:"default_currency"`
 	DefaultLocale                     *string    `json:"default_locale"`
 	Timezone                          *string    `json:"timezone"`
@@ -164,9 +160,6 @@ func (p *GeneralSettingsPatch) Apply(settings *GeneralSettings) {
 	}
 	if p.RequireTaxDocument != nil {
 		settings.RequireTaxDocument = *p.RequireTaxDocument
-	}
-	if p.RequireIncomeProof != nil {
-		settings.RequireIncomeProof = *p.RequireIncomeProof
 	}
 	if p.DefaultCurrency != nil {
 		settings.DefaultCurrency = *p.DefaultCurrency
@@ -242,7 +235,6 @@ func DefaultGeneralSettings() *GeneralSettings {
 		UpcomingReminderDays:              DefaultUpcomingReminderDays,
 		RequireIdentityDocument:           DefaultRequireIdentityDocument,
 		RequireTaxDocument:                DefaultRequireTaxDocument,
-		RequireIncomeProof:                DefaultRequireIncomeProof,
 		DefaultCurrency:                   DefaultCurrency,
 		DefaultLocale:                     DefaultLocale,
 		Timezone:                          DefaultTimezone,
@@ -273,7 +265,6 @@ type GeneralSettingsResponse struct {
 	UpcomingReminderDays              int     `json:"upcoming_reminder_days"`
 	RequireIdentityDocument           bool    `json:"require_identity_document"`
 	RequireTaxDocument                bool    `json:"require_tax_document"`
-	RequireIncomeProof                bool    `json:"require_income_proof"`
 	DefaultCurrency                   string  `json:"default_currency"`
 	DefaultLocale                     string  `json:"default_locale"`
 	Timezone                          string  `json:"timezone"`
@@ -315,7 +306,6 @@ func (s *GeneralSettings) ToResponse() GeneralSettingsResponse {
 		UpcomingReminderDays:              nonNegative(s.UpcomingReminderDays, DefaultUpcomingReminderDays),
 		RequireIdentityDocument:           s.RequireIdentityDocument,
 		RequireTaxDocument:                s.RequireTaxDocument,
-		RequireIncomeProof:                s.RequireIncomeProof,
 		DefaultCurrency:                   firstNonEmpty(s.DefaultCurrency, DefaultCurrency),
 		DefaultLocale:                     firstNonEmpty(s.DefaultLocale, DefaultLocale),
 		Timezone:                          firstNonEmpty(s.Timezone, DefaultTimezone),
@@ -375,7 +365,6 @@ func (s *GeneralSettings) ToPolicy() SettingsPolicy {
 		UpcomingReminderDays:              nonNegative(s.UpcomingReminderDays, DefaultUpcomingReminderDays),
 		RequireIdentityDocument:           s.RequireIdentityDocument,
 		RequireTaxDocument:                s.RequireTaxDocument,
-		RequireIncomeProof:                s.RequireIncomeProof,
 		DefaultCurrency:                   firstNonEmpty(s.DefaultCurrency, DefaultCurrency),
 		DefaultLocale:                     firstNonEmpty(s.DefaultLocale, DefaultLocale),
 		Timezone:                          firstNonEmpty(s.Timezone, DefaultTimezone),
@@ -418,7 +407,6 @@ type SettingsPolicy struct {
 	UpcomingReminderDays              int
 	RequireIdentityDocument           bool
 	RequireTaxDocument                bool
-	RequireIncomeProof                bool
 	DefaultCurrency                   string
 	DefaultLocale                     string
 	Timezone                          string
@@ -531,7 +519,6 @@ func defaultSettingsPolicy() SettingsPolicy {
 		UpcomingReminderDays:              DefaultUpcomingReminderDays,
 		RequireIdentityDocument:           DefaultRequireIdentityDocument,
 		RequireTaxDocument:                DefaultRequireTaxDocument,
-		RequireIncomeProof:                DefaultRequireIncomeProof,
 		DefaultCurrency:                   DefaultCurrency,
 		DefaultLocale:                     DefaultLocale,
 		Timezone:                          DefaultTimezone,

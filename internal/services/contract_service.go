@@ -639,11 +639,11 @@ type ContractIdentityResult struct {
 // CheckIdentityRequirement returns an error when the applicant is missing a
 // document and the requirement is enforced. The caller uses it to answer
 // before it writes anything.
-func (s *ContractService) CheckIdentityRequirement(ctx context.Context, applicantUserID uint, uploads []IdentityDocumentUpload, attachmentCount int) error {
+func (s *ContractService) CheckIdentityRequirement(ctx context.Context, applicantUserID uint, uploads []IdentityDocumentUpload) error {
 	if s.identityDocSvc == nil {
 		return nil
 	}
-	return s.identityDocSvc.CheckRequirement(ctx, applicantUserID, uploads, attachmentCount)
+	return s.identityDocSvc.CheckRequirement(ctx, applicantUserID, uploads)
 }
 
 // CreateWithIdentityDocuments persists a contract together with the identity
@@ -665,7 +665,7 @@ func (s *ContractService) CreateWithIdentityDocuments(ctx context.Context, contr
 
 	applicantID := contract.ApplicantUserID
 
-	if err := s.identityDocSvc.CheckRequirement(ctx, applicantID, uploads, len(attachmentPaths)); err != nil {
+	if err := s.identityDocSvc.CheckRequirement(ctx, applicantID, uploads); err != nil {
 		return result, err
 	}
 

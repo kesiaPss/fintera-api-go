@@ -130,9 +130,9 @@ is pending or unreachable.
 ### Document requirements
 
 Which documents a reservation must carry is configured per deployment:
-`require_identity_document` (default true), `require_tax_document` (default
-true) and `require_income_proof` (default false). Contract creation checks them
-before claiming the lot or writing any file and answers `422`:
+`require_identity_document` (default true) and `require_tax_document` (default
+true). There is no income-proof requirement. Contract creation checks the two
+settings before claiming the lot or writing any file and answers `422`:
 
 ```json
 {"error": "faltan documentos de identificación: dni",
@@ -141,13 +141,13 @@ before claiming the lot or writing any file and answers `422`:
 ```
 
 A document already on file for the applicant satisfies its requirement and is
-never replaced by contract creation. The income proof has no dedicated slot: any
-free-form `documents[N]` attachment of the request satisfies it.
+never replaced by contract creation. Free-form `documents[N]` attachments stay
+available for other contract evidence, but they never satisfy a DNI/RTN
+requirement.
 
 `IDENTITY_DOCUMENTS_REQUIRED`, when it is **explicitly** configured, overrides
 the DNI/RTN pair together (it predates the settings and keeps rollouts
-predictable); when it is absent the settings decide. It never controls the
-income proof.
+predictable); when it is absent the settings decide.
 
 ## RBAC
 

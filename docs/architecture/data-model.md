@@ -275,6 +275,10 @@ Singleton row (`id = 1`) with the deployment-wide customer settings:
 - `default_currency` — deployment currency, default `HNL`.
 - `default_locale` — deployment locale, default `es` (`es` or `en`).
 - `timezone` — IANA zone, default `America/Tegucigalpa`.
+- `require_identity_document` — require the applicant's DNI before a contract is
+  created, default `true`.
+- `require_tax_document` — require the applicant's RTN before a contract is
+  created, default `true`.
 
 Read publicly via `GET /api/v1/settings`; updated only by admins via
 `PUT /api/v1/settings`. The update merges the provided fields: a field that is
@@ -337,6 +341,7 @@ with golang-migrate:
 | 000050 | `contracts.seller_id` backfill (creator-if-seller, then round-robin among active sellers) + `NOT NULL` + FK to `users` |
 | 000052 | `lots.guid` and `contracts.guid` default to `gen_random_uuid()::text` (matches `projects.guid`) |
 | 000053 | `payments.declared_amount`, `payments.payment_method`, `payments.collection_note` (seller collection details) |
+| 000054 | `general_settings.require_identity_document` and `require_tax_document` (document requirements) |
 
 Applied migrations are immutable. Add a new numbered pair instead of editing
 history.
