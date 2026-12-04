@@ -78,6 +78,50 @@ func TestBuildRescissionPDFGeneratesValidPDF(t *testing.T) {
 	assert.GreaterOrEqual(t, reportPDFPageCount(content), 1)
 }
 
+func TestPrepareCustomerRecordPDFDataInheritsBrand(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "Grupo Alpha"}})
+
+	data := service.prepareCustomerRecordPDFData(context.Background(), contractPDFTestContract())
+	assert.Equal(t, "Grupo Alpha", data.Brand)
+}
+
+func TestPrepareRescissionPDFDataInheritsBrand(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "Grupo Alpha"}})
+
+	data := service.prepareRescissionPDFData(context.Background(), contractPDFTestContract(), 5000, 1000)
+	assert.Equal(t, "Grupo Alpha", data.Brand)
+}
+
+func TestBuildCustomerRecordPDFUsesConfiguredBrand(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "Grupo Alpha"}})
+	data := service.prepareCustomerRecordPDFData(context.Background(), contractPDFTestContract())
+
+	buf, err := buildCustomerRecordPDF(data)
+	require.NoError(t, err)
+	require.NotNil(t, buf)
+
+	content := buf.String()
+	assert.Contains(t, content, "Grupo Alpha")
+	assert.NotContains(t, content, "FINTERA", "the hardcoded brand must not remain")
+}
+
+func TestBuildRescissionPDFUsesConfiguredBrand(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "Grupo Alpha"}})
+	data := service.prepareRescissionPDFData(context.Background(), contractPDFTestContract(), 5000, 1000)
+
+	buf, err := buildRescissionPDF(data)
+	require.NoError(t, err)
+	require.NotNil(t, buf)
+
+	content := buf.String()
+	assert.Contains(t, content, "Grupo Alpha")
+	assert.NotContains(t, content, "FINTERA", "the hardcoded brand must not remain")
+}
+
 func TestBuildCustomerRecordPDFHandlesEmptyContract(t *testing.T) {
 	service := NewReportService(nil, nil, nil, nil)
 	data := service.prepareCustomerRecordPDFData(context.Background(), &models.Contract{})

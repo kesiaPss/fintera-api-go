@@ -225,7 +225,11 @@ under `STORAGE_PATH`, served publicly at `/uploads/branding/...`). Read by
 anyone via `GET /api/v1/branding`; changed only by admins. Logo files live on
 the `STORAGE_PATH` volume, which must be persistent in production.
 Transactional emails render `app_name` in their header, footer and welcome
-message, falling back to `Fintera` when the row is missing or empty.
+message, and every generated PDF (report exports, account statement, contract,
+rescission and customer record) renders it in its header, footer and document
+metadata. Both fall back to `Fintera` when the row is missing or empty, and
+both read the value at render time, so a rename applies to the next
+email/document without an API restart.
 
 ### `general_settings`
 

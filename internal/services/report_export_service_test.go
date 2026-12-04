@@ -2,9 +2,13 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sjperalta/fintera-api/internal/models"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestNormalizeReportFormat(t *testing.T) {
@@ -120,4 +124,38 @@ func TestRenderReportDispatch(t *testing.T) {
 			t.Fatal("RenderReport(docx) expected an error")
 		}
 	})
+}
+
+func TestReportExportServiceBrandName(t *testing.T) {
+	t.Run("configured name", func(t *testing.T) {
+		service := &ReportExportService{}
+		service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "  Grupo Alpha  "}})
+
+		assert.Equal(t, "Grupo Alpha", service.BrandName(context.Background()))
+	})
+
+	t.Run("without branding falls back", func(t *testing.T) {
+		service := &ReportExportService{}
+
+		assert.Equal(t, models.DefaultAppName, service.BrandName(context.Background()))
+	})
+}
+
+func TestRenderReportPDFUsesDocumentBrand(t *testing.T) {
+	service := &ReportExportService{}
+	document := newRenderTestDocument()
+	document.Brand = "Grupo Alpha"
+
+	data, err := service.RenderReport(document, ReportFormatPDF, ReportSheetOperations)
+	if err != nil {
+		t.Fatalf("RenderReport(pdf) error: %v", err)
+	}
+
+	content := string(data)
+	if !strings.Contains(content, "Grupo Alpha") {
+		t.Fatalf("pdf output missing the configured brand:\n%s", content)
+	}
+	if strings.Contains(content, "FINTERA") {
+		t.Fatalf("pdf output still contains the hardcoded brand:\n%s", content)
+	}
 }

@@ -21,7 +21,10 @@ type ReportDocument struct {
 	PeriodKey string
 	// BaseName is the Spanish filename base without the period or extension,
 	// e.g. "reporte_operaciones". See Filename.
-	BaseName    string
+	BaseName string
+	// Brand is the application name rendered in the PDF header, footer and
+	// metadata. Empty values fall back to the bundled default name.
+	Brand       string
 	GeneratedAt time.Time
 	// Currency is the document-level default (HNL or USD) used by money cells
 	// that do not carry their own currency.

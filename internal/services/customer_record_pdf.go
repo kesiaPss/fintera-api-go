@@ -14,6 +14,7 @@ import (
 type CustomerRecordPDFData struct {
 	Reference     string
 	IssuedAt      string
+	Brand         string
 	Client        ContractPDFClient
 	Property      ContractPDFProperty
 	FinancingType string
@@ -37,14 +38,16 @@ func buildCustomerRecordPDF(data CustomerRecordPDFData) (*bytes.Buffer, error) {
 		return nil, fmt.Errorf("failed to initialise pdf: %w", err)
 	}
 
+	brand := pdfBrandName(data.Brand)
+
 	pdf.SetMargins(reportMarginX, reportMarginTop, reportMarginX)
 	pdf.SetAutoPageBreak(true, reportMarginBottom)
 	pdf.SetTitle("Registro de Cliente "+data.Reference, false)
-	pdf.SetAuthor("FINTERA", false)
-	pdf.SetCreator("FINTERA", false)
+	pdf.SetAuthor(brand, false)
+	pdf.SetCreator(brand, false)
 	pdf.AliasNbPages("{nb}")
 
-	renderer := newReportPDFRenderer(pdf, tr)
+	renderer := newReportPDFRenderer(pdf, tr, brand)
 
 	pdf.SetHeaderFunc(func() {
 		if pdf.PageNo() > 1 {
@@ -52,7 +55,7 @@ func buildCustomerRecordPDF(data CustomerRecordPDFData) (*bytes.Buffer, error) {
 		}
 	})
 	pdf.SetFooterFunc(func() {
-		renderer.drawFooter("FINTERA · Registro de cliente generado electrónicamente")
+		renderer.drawFooter(brand + " · Registro de cliente generado electrónicamente")
 	})
 
 	pdf.AddPage()
@@ -79,7 +82,7 @@ func (r *reportPDFRenderer) customerRecordHeader(data CustomerRecordPDFData) {
 	pdf.SetXY(reportMarginX, 14)
 	pdf.SetFont("Helvetica", "B", 19)
 	r.setTextColor(pdfGreen)
-	pdf.CellFormat(60, 8, "FINTERA", "", 0, "L", false, 0, "")
+	pdf.CellFormat(60, 8, r.tr(r.fit(r.brand, 58)), "", 0, "L", false, 0, "")
 
 	pdf.SetXY(reportMarginX, 22)
 	pdf.SetFont("Helvetica", "", 7.5)
@@ -244,6 +247,7 @@ func (s *ReportService) prepareCustomerRecordPDFData(ctx context.Context, contra
 	return CustomerRecordPDFData{
 		Reference:     base.Reference,
 		IssuedAt:      s.formatDateLong(time.Now()),
+		Brand:         base.Brand,
 		Client:        base.Client,
 		Property:      base.Property,
 		FinancingType: financingType,

@@ -80,6 +80,12 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 	reportSvc.SetHistoricalSaleRepository(repos.HistoricalSale)
 	reportSvc.SetCommissionRepository(repos.Commission)
 	reportSvc.SetScoreService(scoreSvc)
+	// PDFs render the admin-configured application name; without this they
+	// fall back to models.DefaultAppName.
+	reportSvc.SetBrandingRepository(repos.Branding)
+
+	reportExportSvc := NewReportExportService(repos.Analytics, repos.Overdue, repos.Payment, reportSvc, repos.Commission)
+	reportExportSvc.SetBrandingRepository(repos.Branding)
 
 	settingsSvc := NewGeneralSettingsService(repos.Settings, auditSvc)
 	// Load the configured policy into the process-wide default. Every policy
@@ -109,7 +115,7 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 		CreditScore:      NewCreditScoreService(repos.User, repos.Contract, repos.Payment),
 		Email:            emailSvc,
 		Analytics:        analyticsSvc,
-		ReportExport:     NewReportExportService(repos.Analytics, repos.Overdue, repos.Payment, reportSvc, repos.Commission),
+		ReportExport:     reportExportSvc,
 		Job:              jobSvc,
 		Branding:         NewBrandingService(repos.Branding, storage, auditSvc),
 		Settings:         settingsSvc,

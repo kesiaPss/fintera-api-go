@@ -36,14 +36,16 @@ func renderReportPDFTo(w io.Writer, doc *ReportDocument) error {
 		return fmt.Errorf("failed to initialise report pdf: %w", err)
 	}
 
+	brand := pdfBrandName(doc.Brand)
+
 	pdf.SetMargins(reportMarginX, reportMarginTop, reportMarginX)
 	pdf.SetAutoPageBreak(true, reportMarginBottom)
 	pdf.SetTitle(doc.Title, false)
-	pdf.SetAuthor("FINTERA", false)
-	pdf.SetCreator("FINTERA", false)
+	pdf.SetAuthor(brand, false)
+	pdf.SetCreator(brand, false)
 	pdf.AliasNbPages("{nb}")
 
-	renderer := newReportPDFRenderer(pdf, tr)
+	renderer := newReportPDFRenderer(pdf, tr, brand)
 
 	pdf.SetHeaderFunc(func() {
 		if pdf.PageNo() > 1 {
@@ -51,7 +53,7 @@ func renderReportPDFTo(w io.Writer, doc *ReportDocument) error {
 		}
 	})
 	pdf.SetFooterFunc(func() {
-		renderer.drawFooter("FINTERA · " + doc.Title)
+		renderer.drawFooter(brand + " · " + doc.Title)
 	})
 
 	pdf.AddPage()

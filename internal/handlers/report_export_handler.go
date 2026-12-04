@@ -317,6 +317,11 @@ func (h *ReportExportHandler) serveReportExport(c *gin.Context, document *servic
 		return
 	}
 
+	// The document is stamped with the configured application name here, after
+	// the builder, so the PDF renderer picks it up without the builders
+	// needing a branding dependency.
+	document.Brand = h.exportSvc.BrandName(c.Request.Context())
+
 	contentType := "application/octet-stream"
 	if normalized == services.ReportFormatCSV {
 		contentType = "text/csv"

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jung-kurt/gofpdf"
+	"github.com/sjperalta/fintera-api/internal/models"
 )
 
 const (
@@ -52,16 +53,30 @@ type reportPDFRenderer struct {
 	tr           func(string) string
 	pageWidth    float64
 	contentWidth float64
+	// brand is the normalized application name drawn in headers, footers and
+	// metadata of every generated PDF.
+	brand string
 }
 
-func newReportPDFRenderer(pdf *gofpdf.Fpdf, tr func(string) string) *reportPDFRenderer {
+func newReportPDFRenderer(pdf *gofpdf.Fpdf, tr func(string) string, brand string) *reportPDFRenderer {
 	pageWidth, _ := pdf.GetPageSize()
 	return &reportPDFRenderer{
 		pdf:          pdf,
 		tr:           tr,
 		pageWidth:    pageWidth,
 		contentWidth: pageWidth - 2*reportMarginX,
+		brand:        pdfBrandName(brand),
 	}
+}
+
+// pdfBrandName normalizes the brand drawn on generated PDFs: the trimmed
+// application name, or the bundled default when it is empty.
+func pdfBrandName(brand string) string {
+	brand = strings.TrimSpace(brand)
+	if brand == "" {
+		return models.DefaultAppName
+	}
+	return brand
 }
 
 func (r *reportPDFRenderer) ensureSpace(height float64) {
@@ -128,7 +143,7 @@ func (r *reportPDFRenderer) continuationHeader(title string) {
 	pdf.SetXY(reportMarginX, 5)
 	pdf.SetFont("Helvetica", "B", 9)
 	r.setTextColor(pdfGreen)
-	pdf.CellFormat(40, 5, "FINTERA", "", 0, "L", false, 0, "")
+	pdf.CellFormat(40, 5, r.tr(r.fit(r.brand, 38)), "", 0, "L", false, 0, "")
 
 	pdf.SetXY(r.pageWidth-reportMarginX-130, 5)
 	pdf.SetFont("Helvetica", "", 7.5)

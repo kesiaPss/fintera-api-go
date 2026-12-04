@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"embed"
-	"errors"
 	"fmt"
 	"html/template"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/sjperalta/fintera-api/internal/config"
 	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/sjperalta/fintera-api/pkg/logger"
-	"gorm.io/gorm"
 )
 
 //go:embed templates/email/*.html
@@ -49,22 +47,7 @@ func (s *EmailService) SetBrandingRepository(repo BrandingProvider) {
 // models.DefaultAppName as the fallback. Branding must never block an email, so
 // read errors only produce a warning and the default name is used.
 func (s *EmailService) brandName(ctx context.Context) string {
-	if s.brandingRepo == nil {
-		return models.DefaultAppName
-	}
-
-	branding, err := s.brandingRepo.Get(ctx)
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			logger.Warn("failed to load branding for email", "error", err)
-		}
-		return models.DefaultAppName
-	}
-
-	if name := strings.TrimSpace(branding.AppName); name != "" {
-		return name
-	}
-	return models.DefaultAppName
+	return appNameFromBranding(ctx, s.brandingRepo)
 }
 
 // Helper function to safely get string from pointer

@@ -16,14 +16,16 @@ func buildBalancePDF(data BalanceReportData) (*bytes.Buffer, error) {
 		return nil, fmt.Errorf("failed to initialise pdf: %w", err)
 	}
 
+	brand := pdfBrandName(data.Brand)
+
 	pdf.SetMargins(reportMarginX, reportMarginTop, reportMarginX)
 	pdf.SetAutoPageBreak(true, reportMarginBottom)
 	pdf.SetTitle("Estado de Cuenta "+data.Reference, false)
-	pdf.SetAuthor("FINTERA", false)
-	pdf.SetCreator("FINTERA", false)
+	pdf.SetAuthor(brand, false)
+	pdf.SetCreator(brand, false)
 	pdf.AliasNbPages("{nb}")
 
-	renderer := newReportPDFRenderer(pdf, tr)
+	renderer := newReportPDFRenderer(pdf, tr, brand)
 
 	pdf.SetHeaderFunc(func() {
 		if pdf.PageNo() > 1 {
@@ -31,7 +33,7 @@ func buildBalancePDF(data BalanceReportData) (*bytes.Buffer, error) {
 		}
 	})
 	pdf.SetFooterFunc(func() {
-		renderer.drawFooter("FINTERA · Estado de cuenta generado electrónicamente")
+		renderer.drawFooter(brand + " · Estado de cuenta generado electrónicamente")
 	})
 
 	pdf.AddPage()
@@ -79,7 +81,7 @@ func (r *reportPDFRenderer) balanceHeader(data BalanceReportData) {
 	pdf.SetXY(reportMarginX, 14)
 	pdf.SetFont("Helvetica", "B", 19)
 	r.setTextColor(pdfGreen)
-	pdf.CellFormat(60, 8, "FINTERA", "", 0, "L", false, 0, "")
+	pdf.CellFormat(60, 8, r.tr(r.fit(r.brand, 58)), "", 0, "L", false, 0, "")
 
 	pdf.SetXY(reportMarginX, 22)
 	pdf.SetFont("Helvetica", "", 7.5)

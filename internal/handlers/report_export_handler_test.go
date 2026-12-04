@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/sjperalta/fintera-api/internal/services"
 )
 
@@ -393,5 +395,69 @@ func TestServeReportExportFilenameAndContentType(t *testing.T) {
 				t.Fatal("expected a non-empty export body")
 			}
 		})
+	}
+}
+
+type stubHandlerBrandingRepo struct {
+	name string
+}
+
+func (r stubHandlerBrandingRepo) Get(context.Context) (*models.Branding, error) {
+	return &models.Branding{AppName: r.name}, nil
+}
+
+func TestServeReportExportStampsDocumentBrand(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	exportSvc := services.NewReportExportService(nil, nil, nil, nil, nil)
+	exportSvc.SetBrandingRepository(stubHandlerBrandingRepo{name: "Grupo Alpha"})
+	handler := NewReportExportHandler(exportSvc)
+
+	document := newReportExportTestDocument()
+	router := gin.New()
+	router.GET("/export", func(c *gin.Context) {
+		handler.serveReportExport(c, document, services.ReportFormatPDF, services.ReportSheetOperations)
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/export", nil)
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", recorder.Code, recorder.Body.String())
+	}
+	if document.Brand != "Grupo Alpha" {
+		t.Fatalf("document brand = %q, want %q", document.Brand, "Grupo Alpha")
+	}
+
+	body := recorder.Body.String()
+	if !strings.Contains(body, "Grupo Alpha") {
+		t.Fatalf("pdf body missing the configured brand:\n%s", body)
+	}
+	if strings.Contains(body, "FINTERA") {
+		t.Fatalf("pdf body still contains the hardcoded brand:\n%s", body)
+	}
+}
+
+func TestServeReportExportBrandFallsBackWithoutBranding(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newReportExportTestHandler()
+
+	document := newReportExportTestDocument()
+	router := gin.New()
+	router.GET("/export", func(c *gin.Context) {
+		handler.serveReportExport(c, document, services.ReportFormatPDF, services.ReportSheetOperations)
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/export", nil)
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", recorder.Code, recorder.Body.String())
+	}
+	if document.Brand != models.DefaultAppName {
+		t.Fatalf("document brand = %q, want the default %q", document.Brand, models.DefaultAppName)
 	}
 }
