@@ -15,7 +15,7 @@ import (
 // reservation needs once both frontends ship.
 
 func TestCreateRejectsMissingDocumentsDrivenBySettings(t *testing.T) {
-	withSchedulePolicy(t, documentPolicy(true, false, false))
+	withSchedulePolicy(t, documentPolicy(true, false))
 
 	fixture := newIdentityCreationFixtureWithOverride(t, false, false)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
@@ -36,7 +36,7 @@ func TestCreateRejectsMissingDocumentsDrivenBySettings(t *testing.T) {
 }
 
 func TestCreateAcceptsWhenTheOptionalDocumentsAreAbsent(t *testing.T) {
-	withSchedulePolicy(t, documentPolicy(false, false, false))
+	withSchedulePolicy(t, documentPolicy(false, false))
 
 	fixture := newIdentityCreationFixtureWithOverride(t, false, false)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
@@ -49,8 +49,8 @@ func TestCreateAcceptsWhenTheOptionalDocumentsAreAbsent(t *testing.T) {
 	fixture.contracts.AssertCalled(t, "Create", mock.Anything, mock.AnythingOfType("*models.Contract"))
 }
 
-func TestCreateRequiresTheIncomeProofOnlyWhenConfigured(t *testing.T) {
-	withSchedulePolicy(t, documentPolicy(true, true, true))
+func TestCreateAcceptsTheRequiredDocumentsInTheRequest(t *testing.T) {
+	withSchedulePolicy(t, documentPolicy(true, true))
 
 	fixture := newIdentityCreationFixtureWithOverride(t, false, false)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
@@ -60,19 +60,6 @@ func TestCreateRequiresTheIncomeProofOnlyWhenConfigured(t *testing.T) {
 		{Kind: models.IdentityDocumentKindRTN, Header: newUploadFile(t, "rtn.png", "image/png", tinyPNG(t))},
 	}
 
-	_, err := fixture.service.CreateWithIdentityDocuments(
-		context.Background(), fixture.contract(), ContractAssignmentInput{}, uploads, nil,
-	)
-	require.Error(t, err)
-
-	var required ErrIdentityDocumentsRequired
-	require.True(t, errors.As(err, &required))
-	assert.Equal(t, []string{DocumentRequirementIncome}, required.Missing)
-
-	// With an attachment the requirement is satisfied and the contract is
-	// created. The attachment path is a stored file, so the fixture hands over
-	// a path the service can link.
-	withSchedulePolicy(t, documentPolicy(true, true, false))
 	result, err := fixture.service.CreateWithIdentityDocuments(
 		context.Background(), fixture.contract(), ContractAssignmentInput{}, uploads, nil,
 	)

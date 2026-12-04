@@ -55,7 +55,6 @@ type generalSettingsUpdateRequest struct {
 	UpcomingReminderDays              *int     `json:"upcoming_reminder_days"`
 	RequireIdentityDocument           *bool    `json:"require_identity_document"`
 	RequireTaxDocument                *bool    `json:"require_tax_document"`
-	RequireIncomeProof                *bool    `json:"require_income_proof"`
 	DefaultCurrency                   *string  `json:"default_currency"`
 	DefaultLocale                     *string  `json:"default_locale"`
 	Timezone                          *string  `json:"timezone"`
@@ -135,7 +134,6 @@ func (h *GeneralSettingsHandler) Update(c *gin.Context) {
 		UpcomingReminderDays:              req.UpcomingReminderDays,
 		RequireIdentityDocument:           req.RequireIdentityDocument,
 		RequireTaxDocument:                req.RequireTaxDocument,
-		RequireIncomeProof:                req.RequireIncomeProof,
 		DefaultCurrency:                   req.DefaultCurrency,
 		DefaultLocale:                     req.DefaultLocale,
 		Timezone:                          req.Timezone,

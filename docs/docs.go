@@ -8243,9 +8243,6 @@ const docTemplate = `{
                 "require_identity_document": {
                     "type": "boolean"
                 },
-                "require_income_proof": {
-                    "type": "boolean"
-                },
                 "require_tax_document": {
                     "type": "boolean"
                 },

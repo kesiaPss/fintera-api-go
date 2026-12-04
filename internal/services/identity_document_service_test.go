@@ -320,7 +320,7 @@ func TestMissingKindsCountsDocumentsOnFileAndInTheRequest(t *testing.T) {
 
 	missing, err := svc.MissingKinds(context.Background(), 7, []IdentityDocumentUpload{
 		{Kind: models.IdentityDocumentKindRTN, Header: nil},
-	}, 0)
+	})
 	require.NoError(t, err)
 	assert.Empty(t, missing)
 }
@@ -328,7 +328,7 @@ func TestMissingKindsCountsDocumentsOnFileAndInTheRequest(t *testing.T) {
 func TestMissingKindsReportsBothWhenThePersonHasNothing(t *testing.T) {
 	svc := newIdentityTestService(t, newFakeIdentityRepo(), &fakeContractRepo{}, true)
 
-	missing, err := svc.MissingKinds(context.Background(), 7, nil, 0)
+	missing, err := svc.MissingKinds(context.Background(), 7, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{models.IdentityDocumentKindDNI, models.IdentityDocumentKindRTN}, missing)
 }
@@ -336,13 +336,13 @@ func TestMissingKindsReportsBothWhenThePersonHasNothing(t *testing.T) {
 func TestCheckRequirementIsANoOpWhenTheFlagIsOff(t *testing.T) {
 	svc := newIdentityTestService(t, newFakeIdentityRepo(), &fakeContractRepo{}, false)
 
-	require.NoError(t, svc.CheckRequirement(context.Background(), 7, nil, 0))
+	require.NoError(t, svc.CheckRequirement(context.Background(), 7, nil))
 }
 
 func TestCheckRequirementNamesTheMissingKindsWhenTheFlagIsOn(t *testing.T) {
 	svc := newIdentityTestService(t, newFakeIdentityRepo(), &fakeContractRepo{}, true)
 
-	err := svc.CheckRequirement(context.Background(), 7, nil, 0)
+	err := svc.CheckRequirement(context.Background(), 7, nil)
 	require.Error(t, err)
 
 	var required ErrIdentityDocumentsRequired
