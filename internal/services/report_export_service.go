@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -38,6 +39,7 @@ type ReportExportService struct {
 	paymentRepo    repository.PaymentRepository
 	reportSvc      *ReportService
 	commissionRepo repository.CommissionRepository
+	brandingRepo   BrandingProvider
 }
 
 // NewReportExportService wires the report export builders.
@@ -55,6 +57,20 @@ func NewReportExportService(
 		reportSvc:      reportSvc,
 		commissionRepo: commissionRepo,
 	}
+}
+
+// SetBrandingRepository wires the source used to render the application name
+// in generated PDF exports. It is optional: without it, PDFs use
+// models.DefaultAppName.
+func (s *ReportExportService) SetBrandingRepository(repo BrandingProvider) {
+	s.brandingRepo = repo
+}
+
+// BrandName returns the application name configured in branding settings, with
+// models.DefaultAppName as the fallback. Branding must never block an export,
+// so read errors only produce a warning and the default name is used.
+func (s *ReportExportService) BrandName(ctx context.Context) string {
+	return appNameFromBranding(ctx, s.brandingRepo)
 }
 
 // NormalizeReportFormat validates an export format coming from a query string.

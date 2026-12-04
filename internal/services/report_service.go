@@ -47,6 +47,7 @@ type ReportService struct {
 	historicalRepo  repository.HistoricalSaleRepository
 	commissionRepo  repository.CommissionRepository
 	scoreSvc        *ScoreService
+	brandingRepo    BrandingProvider
 }
 
 func NewReportService(
@@ -79,6 +80,20 @@ func (s *ReportService) SetCommissionRepository(repo repository.CommissionReposi
 // report rows.
 func (s *ReportService) SetScoreService(scoreSvc *ScoreService) {
 	s.scoreSvc = scoreSvc
+}
+
+// SetBrandingRepository wires the source used to render the application name
+// in generated PDFs. It is optional: without it, PDFs use
+// models.DefaultAppName.
+func (s *ReportService) SetBrandingRepository(repo BrandingProvider) {
+	s.brandingRepo = repo
+}
+
+// appName returns the application name configured in branding settings, with
+// models.DefaultAppName as the fallback. Branding must never block a PDF, so
+// read errors only produce a warning and the default name is used.
+func (s *ReportService) appName(ctx context.Context) string {
+	return appNameFromBranding(ctx, s.brandingRepo)
 }
 
 // GenerateCommissions returns a list of commission data. When userID > 0 and filterByCreator
@@ -601,6 +616,7 @@ type BalanceReportData struct {
 	Date         string
 	Time         string
 	Reference    string
+	Brand        string
 	Totals       BalanceTotalsData
 	Contracts    []BalanceContractData
 	HasContracts bool
@@ -628,6 +644,7 @@ func (s *ReportService) GenerateUserBalancePDF(ctx context.Context, userID uint)
 	}
 
 	data := s.prepareBalancePDFData(user, details, time.Now())
+	data.Brand = s.appName(ctx)
 	return buildBalancePDF(data)
 }
 

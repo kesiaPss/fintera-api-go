@@ -15,6 +15,7 @@ type RescissionPDFData struct {
 	Reference     string
 	IssuedAt      string
 	ContractDate  string
+	Brand         string
 	Client        ContractPDFClient
 	Property      ContractPDFProperty
 	RefundAmount  string
@@ -32,14 +33,16 @@ func buildRescissionPDF(data RescissionPDFData) (*bytes.Buffer, error) {
 		return nil, fmt.Errorf("failed to initialise pdf: %w", err)
 	}
 
+	brand := pdfBrandName(data.Brand)
+
 	pdf.SetMargins(reportMarginX, reportMarginTop, reportMarginX)
 	pdf.SetAutoPageBreak(true, reportMarginBottom)
 	pdf.SetTitle("Rescisión de Contrato "+data.Reference, false)
-	pdf.SetAuthor("FINTERA", false)
-	pdf.SetCreator("FINTERA", false)
+	pdf.SetAuthor(brand, false)
+	pdf.SetCreator(brand, false)
 	pdf.AliasNbPages("{nb}")
 
-	renderer := newReportPDFRenderer(pdf, tr)
+	renderer := newReportPDFRenderer(pdf, tr, brand)
 
 	pdf.SetHeaderFunc(func() {
 		if pdf.PageNo() > 1 {
@@ -47,7 +50,7 @@ func buildRescissionPDF(data RescissionPDFData) (*bytes.Buffer, error) {
 		}
 	})
 	pdf.SetFooterFunc(func() {
-		renderer.drawFooter("FINTERA · Rescisión de contrato generada electrónicamente")
+		renderer.drawFooter(brand + " · Rescisión de contrato generada electrónicamente")
 	})
 
 	pdf.AddPage()
@@ -74,7 +77,7 @@ func (r *reportPDFRenderer) rescissionHeader(data RescissionPDFData) {
 	pdf.SetXY(reportMarginX, 14)
 	pdf.SetFont("Helvetica", "B", 19)
 	r.setTextColor(pdfGreen)
-	pdf.CellFormat(60, 8, "FINTERA", "", 0, "L", false, 0, "")
+	pdf.CellFormat(60, 8, r.tr(r.fit(r.brand, 58)), "", 0, "L", false, 0, "")
 
 	pdf.SetXY(reportMarginX, 22)
 	pdf.SetFont("Helvetica", "", 7.5)
@@ -167,6 +170,7 @@ func (s *ReportService) prepareRescissionPDFData(ctx context.Context, contract *
 		Reference:     base.Reference,
 		IssuedAt:      s.formatDateLong(now),
 		ContractDate:  contractDate,
+		Brand:         base.Brand,
 		Client:        base.Client,
 		Property:      base.Property,
 		RefundAmount:  s.formatMoney(refundAmount),

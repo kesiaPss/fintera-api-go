@@ -527,3 +527,25 @@ func TestGenerateUserBalancePDF(t *testing.T) {
 	assert.Greater(t, len(content), 1024, "PDF should not be tiny")
 	assert.GreaterOrEqual(t, reportPDFPageCount(content), 1, "PDF should contain at least one page")
 }
+
+func TestGenerateUserBalancePDFUsesConfiguredBrand(t *testing.T) {
+	userRepo := &mockBalanceUserRepository{user: balanceTestUser()}
+	contractRepo := &mockContractRepository{
+		mockFindByUser: func(ctx context.Context, userID uint) ([]models.Contract, error) {
+			return []models.Contract{*balanceTestContract()}, nil
+		},
+		mockFindByIDWithDetails: func(ctx context.Context, id uint) (*models.Contract, error) {
+			return balanceTestContract(), nil
+		},
+	}
+	service := NewReportService(nil, contractRepo, userRepo, nil)
+	service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "Grupo Alpha"}})
+
+	buf, err := service.GenerateUserBalancePDF(context.Background(), 36)
+	require.NoError(t, err)
+	require.NotNil(t, buf)
+
+	content := buf.String()
+	assert.Contains(t, content, "Grupo Alpha")
+	assert.NotContains(t, content, "FINTERA", "the hardcoded brand must not remain")
+}

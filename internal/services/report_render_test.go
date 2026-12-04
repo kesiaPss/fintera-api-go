@@ -312,6 +312,50 @@ func TestRenderReportPDF(t *testing.T) {
 	assert.Greater(t, len(data), 1024, "PDF should not be tiny")
 }
 
+func minimalReportDocument() *ReportDocument {
+	return &ReportDocument{
+		Title:     "Reporte de Operaciones del Mes",
+		PeriodKey: "2026-10",
+		BaseName:  ReportBaseOperations,
+		Sections: []ReportSection{
+			{
+				Title: "Resumen",
+				Kind:  ReportSectionSummary,
+				Rows: []ReportRow{
+					{Cells: []ReportCell{TextCell("Contratos"), IntCell(3)}},
+				},
+			},
+		},
+	}
+}
+
+func TestRenderReportPDFUsesConfiguredBrand(t *testing.T) {
+	doc := minimalReportDocument()
+	doc.Brand = "  Grupo Alpha  "
+
+	data, err := renderReportPDF(doc)
+	require.NoError(t, err)
+	require.NotEmpty(t, data)
+
+	content := string(data)
+	assert.Contains(t, content, "Grupo Alpha")
+	assert.NotContains(t, content, "FINTERA", "the hardcoded brand must not remain")
+	assert.NotContains(t, content, "Fintera", "the default brand must not leak under custom branding")
+}
+
+func TestRenderReportPDFEmptyBrandFallsBack(t *testing.T) {
+	doc := minimalReportDocument()
+	doc.Brand = "   "
+
+	data, err := renderReportPDF(doc)
+	require.NoError(t, err)
+	require.NotEmpty(t, data)
+
+	content := string(data)
+	assert.Contains(t, content, "Fintera")
+	assert.NotContains(t, content, "FINTERA")
+}
+
 func TestRenderReportXLSXSanitizesSheetName(t *testing.T) {
 	doc := &ReportDocument{Title: "Reporte", BaseName: ReportBaseOverdue, PeriodKey: "2026-10"}
 

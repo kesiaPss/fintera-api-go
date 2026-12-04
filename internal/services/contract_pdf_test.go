@@ -169,6 +169,35 @@ func TestBuildContractPDFGeneratesValidPDF(t *testing.T) {
 	assert.GreaterOrEqual(t, reportPDFPageCount(content), 1, "PDF should contain at least one page")
 }
 
+func TestPrepareContractPDFDataUsesConfiguredBrand(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "  Grupo Alpha  "}})
+
+	data := service.prepareContractPDFData(context.Background(), contractPDFTestContract())
+	assert.Equal(t, "Grupo Alpha", data.Brand)
+}
+
+func TestPrepareContractPDFDataFallsBackWithoutBranding(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+
+	data := service.prepareContractPDFData(context.Background(), contractPDFTestContract())
+	assert.Equal(t, models.DefaultAppName, data.Brand)
+}
+
+func TestBuildContractPDFUsesConfiguredBrand(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	service.SetBrandingRepository(stubPDFBrandingRepo{branding: &models.Branding{AppName: "Grupo Alpha"}})
+	data := service.prepareContractPDFData(context.Background(), contractPDFTestContract())
+
+	buf, err := buildContractPDF(data)
+	require.NoError(t, err)
+	require.NotNil(t, buf)
+
+	content := buf.String()
+	assert.Contains(t, content, "Grupo Alpha")
+	assert.NotContains(t, content, "FINTERA", "the hardcoded brand must not remain")
+}
+
 func TestBuildContractPDFLongScheduleUsesMultiplePages(t *testing.T) {
 	service := NewReportService(nil, nil, nil, nil)
 	contract := contractPDFTestContract()
