@@ -32,6 +32,7 @@ type Handlers struct {
 	Commission       *CommissionHandler
 	HistoricalSale   *HistoricalSaleHandler
 	IdentityDocument *IdentityDocumentHandler
+	Financing        *FinancingPreviewHandler
 }
 
 // NewHandlers creates all handler instances
@@ -53,6 +54,7 @@ func NewHandlers(svcs *services.Services, storage *storage.LocalStorage) *Handle
 		Branding:         NewBrandingHandler(svcs.Branding),
 		Settings:         NewGeneralSettingsHandler(svcs.Settings),
 		Public:           NewPublicHandler(svcs.Public, svcs.Media),
+		Financing:        NewFinancingPreviewHandler(services.NewPaymentScheduleService()),
 		Media:            NewMediaHandler(svcs.Media),
 		Instructions:     NewPaymentInstructionHandler(svcs.Instructions),
 		Referral:         NewReferralHandler(svcs.Referral),

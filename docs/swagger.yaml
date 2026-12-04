@@ -238,6 +238,12 @@ definitions:
         type: integer
       payment_term_min:
         type: integer
+      require_identity_document:
+        type: boolean
+      require_income_proof:
+        type: boolean
+      require_tax_document:
+        type: boolean
       reservation_due_days:
         type: integer
       reservation_hold_hours:
@@ -4916,6 +4922,54 @@ paths:
       summary: Download project import template
       tags:
       - Projects
+  /public/financing/preview:
+    get:
+      description: Payment schedule a plan would generate, computed by the same code
+        that builds the real schedule (no auth). Rejects plans the pricing policy
+        would refuse, with the same error codes as contract creation.
+      parameters:
+      - description: Lot price
+        in: query
+        name: price
+        required: true
+        type: number
+      - description: Reservation amount credited to the down payment
+        in: query
+        name: reserve
+        type: number
+      - description: Total down payment, reservation included
+        in: query
+        name: down_payment
+        type: number
+      - description: Number of monthly installments
+        in: query
+        name: payment_term
+        required: true
+        type: integer
+      - description: direct (default), bank or cash
+        in: query
+        name: financing_type
+        type: string
+      - description: Balance due date for bank/cash plans (YYYY-MM-DD)
+        in: query
+        name: max_payment_date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Preview a financing plan
+      tags:
+      - Public Catalog
   /public/projects:
     get:
       description: Published, active projects with public stats (no auth).

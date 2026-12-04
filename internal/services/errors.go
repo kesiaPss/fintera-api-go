@@ -42,9 +42,14 @@ var (
 	ErrHistoricalSaleDuplicate          = errors.New("ya existe una venta histórica con esa identidad y fecha")
 )
 
+// DocumentRequirementIncome names the income proof in the missing-document
+// list. It is a requirement marker, not a storable identity document kind: the
+// proof is satisfied by any attachment carried by the contract request.
+const DocumentRequirementIncome = "income"
+
 // ErrIdentityDocumentsRequired is returned when a contract is created for an
-// applicant that is missing a DNI or an RTN. The missing kinds are named so
-// the caller can ask for exactly what is missing.
+// applicant that is missing a required document. The missing kinds are named
+// so the caller can ask for exactly what is missing.
 type ErrIdentityDocumentsRequired struct {
 	Missing []string
 }

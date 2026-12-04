@@ -72,15 +72,21 @@ type IdentityDocumentService struct {
 	// required enables the contract-creation requirement. It is off during
 	// the rollout, while the two frontends are still being deployed.
 	required bool
+	// requiredSet marks that IDENTITY_DOCUMENTS_REQUIRED was explicitly set,
+	// in which case it overrides the DNI/RTN settings for the rollout window.
+	requiredSet bool
 }
 
 // NewIdentityDocumentService creates the identity document service.
+// `required`/`requiredSet` carry IDENTITY_DOCUMENTS_REQUIRED and whether it was
+// explicitly set; when set it overrides the DNI/RTN settings during rollout.
 func NewIdentityDocumentService(
 	repo repository.IdentityDocumentRepository,
 	contractRepo repository.ContractRepository,
 	store *storage.LocalStorage,
 	auditSvc *AuditService,
 	required bool,
+	requiredSet bool,
 ) *IdentityDocumentService {
 	return &IdentityDocumentService{
 		repo:         repo,
@@ -88,12 +94,32 @@ func NewIdentityDocumentService(
 		storage:      store,
 		auditSvc:     auditSvc,
 		required:     required,
+		requiredSet:  requiredSet,
 	}
 }
 
 // Required reports whether the contract-creation requirement is enforced.
+// It is the legacy view of the DNI and the RTN together; deployments now
+// configure each document on its own through RequiredKinds.
 func (s *IdentityDocumentService) Required() bool {
-	return s != nil && s.required
+	dni, rtn, _ := s.RequiredKinds()
+	return dni || rtn
+}
+
+// RequiredKinds reports which documents a contract creation must carry. The
+// deployment-wide settings are authoritative. IDENTITY_DOCUMENTS_REQUIRED, when
+// it is explicitly set, keeps overriding the DNI and the RTN together so a
+// rollout that already toggles the flag is not silently changed by an admin
+// saving the form.
+func (s *IdentityDocumentService) RequiredKinds() (dni, rtn, income bool) {
+	policy := models.SettingsPolicySnapshot()
+	dni = policy.RequireIdentityDocument
+	rtn = policy.RequireTaxDocument
+	income = policy.RequireIncomeProof
+	if s.requiredSet {
+		dni, rtn = s.required, s.required
+	}
+	return dni, rtn, income
 }
 
 // ValidateUpload checks one upload before anything is written. The error
@@ -248,8 +274,16 @@ func (s *IdentityDocumentService) logUpload(ctx context.Context, actorID, userID
 }
 
 // MissingKinds returns the kinds the applicant still needs, given the
-// documents already on file and the ones carried by the request.
-func (s *IdentityDocumentService) MissingKinds(ctx context.Context, userID uint, uploads []IdentityDocumentUpload) ([]string, error) {
+// documents already on file, the ones carried by the request and the
+// deployment's document requirements. `attachmentCount` is the number of
+// free-form files the request carries; they satisfy the income proof when the
+// deployment asks for one.
+func (s *IdentityDocumentService) MissingKinds(ctx context.Context, userID uint, uploads []IdentityDocumentUpload, attachmentCount int) ([]string, error) {
+	requiredDNI, requiredRTN, requiredIncome := s.RequiredKinds()
+	if !requiredDNI && !requiredRTN && !requiredIncome {
+		return []string{}, nil
+	}
+
 	docs, err := s.repo.ListByUser(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -263,22 +297,26 @@ func (s *IdentityDocumentService) MissingKinds(ctx context.Context, userID uint,
 			have[upload.Kind] = true
 		}
 	}
-	missing := make([]string, 0, 2)
-	for _, kind := range []string{models.IdentityDocumentKindDNI, models.IdentityDocumentKindRTN} {
-		if !have[kind] {
-			missing = append(missing, kind)
-		}
+
+	missing := make([]string, 0, 3)
+	if requiredDNI && !have[models.IdentityDocumentKindDNI] {
+		missing = append(missing, models.IdentityDocumentKindDNI)
+	}
+	if requiredRTN && !have[models.IdentityDocumentKindRTN] {
+		missing = append(missing, models.IdentityDocumentKindRTN)
+	}
+	// The income proof has no dedicated slot on the applicant: any free-form
+	// attachment of the request satisfies it.
+	if requiredIncome && attachmentCount == 0 {
+		missing = append(missing, DocumentRequirementIncome)
 	}
 	return missing, nil
 }
 
 // CheckRequirement returns an error when the requirement is enforced and the
 // applicant is missing a document.
-func (s *IdentityDocumentService) CheckRequirement(ctx context.Context, userID uint, uploads []IdentityDocumentUpload) error {
-	if !s.Required() {
-		return nil
-	}
-	missing, err := s.MissingKinds(ctx, userID, uploads)
+func (s *IdentityDocumentService) CheckRequirement(ctx context.Context, userID uint, uploads []IdentityDocumentUpload, attachmentCount int) error {
+	missing, err := s.MissingKinds(ctx, userID, uploads, attachmentCount)
 	if err != nil {
 		return err
 	}

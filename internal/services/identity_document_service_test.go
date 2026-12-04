@@ -174,7 +174,9 @@ func newIdentityTestStorage(t *testing.T) *storage.LocalStorage {
 
 func newIdentityTestService(t *testing.T, repo *fakeIdentityRepo, contractRepo *fakeContractRepo, required bool) *IdentityDocumentService {
 	t.Helper()
-	return NewIdentityDocumentService(repo, contractRepo, newIdentityTestStorage(t), nil, required)
+	// requiredSet keeps these tests on the legacy flag semantics: the settings
+	// policy would otherwise decide which documents are required.
+	return NewIdentityDocumentService(repo, contractRepo, newIdentityTestStorage(t), nil, required, true)
 }
 
 // newUploadFile builds the multipart header a handler would receive.
@@ -318,7 +320,7 @@ func TestMissingKindsCountsDocumentsOnFileAndInTheRequest(t *testing.T) {
 
 	missing, err := svc.MissingKinds(context.Background(), 7, []IdentityDocumentUpload{
 		{Kind: models.IdentityDocumentKindRTN, Header: nil},
-	})
+	}, 0)
 	require.NoError(t, err)
 	assert.Empty(t, missing)
 }
@@ -326,7 +328,7 @@ func TestMissingKindsCountsDocumentsOnFileAndInTheRequest(t *testing.T) {
 func TestMissingKindsReportsBothWhenThePersonHasNothing(t *testing.T) {
 	svc := newIdentityTestService(t, newFakeIdentityRepo(), &fakeContractRepo{}, true)
 
-	missing, err := svc.MissingKinds(context.Background(), 7, nil)
+	missing, err := svc.MissingKinds(context.Background(), 7, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{models.IdentityDocumentKindDNI, models.IdentityDocumentKindRTN}, missing)
 }
@@ -334,13 +336,13 @@ func TestMissingKindsReportsBothWhenThePersonHasNothing(t *testing.T) {
 func TestCheckRequirementIsANoOpWhenTheFlagIsOff(t *testing.T) {
 	svc := newIdentityTestService(t, newFakeIdentityRepo(), &fakeContractRepo{}, false)
 
-	require.NoError(t, svc.CheckRequirement(context.Background(), 7, nil))
+	require.NoError(t, svc.CheckRequirement(context.Background(), 7, nil, 0))
 }
 
 func TestCheckRequirementNamesTheMissingKindsWhenTheFlagIsOn(t *testing.T) {
 	svc := newIdentityTestService(t, newFakeIdentityRepo(), &fakeContractRepo{}, true)
 
-	err := svc.CheckRequirement(context.Background(), 7, nil)
+	err := svc.CheckRequirement(context.Background(), 7, nil, 0)
 	require.Error(t, err)
 
 	var required ErrIdentityDocumentsRequired
@@ -479,7 +481,7 @@ func TestMigrateLegacyDocumentsCreatesOneReadOnlyRowPerFile(t *testing.T) {
 	repo := newFakeIdentityRepo()
 	repo.legacyCount = 1
 	repo.withLegacy = []models.Contract{{ID: 4, DocumentPaths: &paths}}
-	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil, false)
+	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil, false, false)
 
 	result, err := svc.MigrateLegacyDocuments(context.Background())
 	require.NoError(t, err)
@@ -506,7 +508,7 @@ func TestMigrateLegacyDocumentsSkipsAPathItAlreadyMigrated(t *testing.T) {
 	repo := newFakeIdentityRepo()
 	repo.legacyCount = 1
 	repo.withLegacy = []models.Contract{{ID: 4, DocumentPaths: &paths}}
-	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil, false)
+	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil, false, false)
 
 	_, err = svc.MigrateLegacyDocuments(context.Background())
 	require.NoError(t, err)
