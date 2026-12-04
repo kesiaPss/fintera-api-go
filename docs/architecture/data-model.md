@@ -118,7 +118,13 @@ Scheduled installments and ad-hoc repayment records.
 Key columns: `contract_id`, `amount`, `paid_amount`, `due_date`,
 `payment_date`, `status`, `payment_type`, `description`, `interest_amount`,
 `approved_at`, `approved_by_user_id`, `rejection_reason`, `document_path`,
+`declared_amount`, `payment_method`, `collection_note`,
 `overdue_reminder_sent_at`, `upcoming_reminder_sent_at`.
+
+`declared_amount`, `payment_method` and `collection_note` are the seller's
+declarations captured with the receipt upload. They do not affect the balance;
+on approval, the admin can override the amount and the declared amount is used
+as the default when none is sent.
 
 Payment types: `reservation`, `down_payment`, `installment`, `full`,
 `advance`, `capital_repayment`.
@@ -330,6 +336,7 @@ with golang-migrate:
 | 000049 | `general_settings` reservation, notification and regional policy columns |
 | 000050 | `contracts.seller_id` backfill (creator-if-seller, then round-robin among active sellers) + `NOT NULL` + FK to `users` |
 | 000052 | `lots.guid` and `contracts.guid` default to `gen_random_uuid()::text` (matches `projects.guid`) |
+| 000053 | `payments.declared_amount`, `payments.payment_method`, `payments.collection_note` (seller collection details) |
 
 Applied migrations are immutable. Add a new numbered pair instead of editing
 history.

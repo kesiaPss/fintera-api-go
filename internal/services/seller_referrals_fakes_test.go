@@ -159,11 +159,16 @@ func (r *fakeSellerRepo) ClearScoreOverride(_ context.Context, id uint) error {
 
 type fakeReferralRepo struct {
 	repository.ReferralRepository
-	visits       []models.ReferralVisit
-	visitsCount  int64
-	reservations int64
-	commission   float64
-	contracts    []models.Contract
+	visits         []models.ReferralVisit
+	visitsCount    int64
+	uniqueVisitors int64
+	visitsMonth    int64
+	reservations   int64
+	reservationsMo int64
+	commission     float64
+	pendingComm    float64
+	contracts      []models.Contract
+	includeAllSeen bool
 }
 
 func (r *fakeReferralRepo) RecordVisit(_ context.Context, visit *models.ReferralVisit) error {
@@ -171,11 +176,27 @@ func (r *fakeReferralRepo) RecordVisit(_ context.Context, visit *models.Referral
 	return nil
 }
 
-func (r *fakeReferralRepo) CountVisitsSince(context.Context, uint, time.Time) (int64, error) {
+func (r *fakeReferralRepo) isMonthStart(since time.Time) bool {
+	now := time.Now()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	return since.Equal(monthStart)
+}
+
+func (r *fakeReferralRepo) CountVisitsSince(_ context.Context, _ uint, since time.Time) (int64, error) {
+	if r.isMonthStart(since) {
+		return r.visitsMonth, nil
+	}
 	return r.visitsCount, nil
 }
 
-func (r *fakeReferralRepo) CountAttributedReservationsSince(context.Context, uint, time.Time) (int64, error) {
+func (r *fakeReferralRepo) CountUniqueVisitsSince(context.Context, uint, time.Time) (int64, error) {
+	return r.uniqueVisitors, nil
+}
+
+func (r *fakeReferralRepo) CountAttributedReservationsSince(_ context.Context, _ uint, since time.Time) (int64, error) {
+	if r.isMonthStart(since) {
+		return r.reservationsMo, nil
+	}
 	return r.reservations, nil
 }
 
@@ -183,7 +204,12 @@ func (r *fakeReferralRepo) SumGeneratedCommissionSince(context.Context, uint, ti
 	return r.commission, nil
 }
 
-func (r *fakeReferralRepo) ListAttributedReservations(context.Context, uint, int) ([]models.Contract, error) {
+func (r *fakeReferralRepo) SumPendingCommission(context.Context, uint) (float64, error) {
+	return r.pendingComm, nil
+}
+
+func (r *fakeReferralRepo) ListAttributedReservations(_ context.Context, _ uint, _ int, includeAll bool) ([]models.Contract, error) {
+	r.includeAllSeen = includeAll
 	return r.contracts, nil
 }
 

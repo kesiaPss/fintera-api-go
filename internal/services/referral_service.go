@@ -219,9 +219,19 @@ func (s *ReferralService) Metrics(ctx context.Context, sellerID uint, days int) 
 	if days > 365 {
 		days = 365
 	}
-	since := time.Now().AddDate(0, 0, -days)
+	now := time.Now()
+	since := now.AddDate(0, 0, -days)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 
 	visits, err := s.repo.CountVisitsSince(ctx, sellerID, since)
+	if err != nil {
+		return nil, err
+	}
+	uniqueVisitors, err := s.repo.CountUniqueVisitsSince(ctx, sellerID, since)
+	if err != nil {
+		return nil, err
+	}
+	visitsThisMonth, err := s.repo.CountVisitsSince(ctx, sellerID, monthStart)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +239,15 @@ func (s *ReferralService) Metrics(ctx context.Context, sellerID uint, days int) 
 	if err != nil {
 		return nil, err
 	}
+	reservationsThisMonth, err := s.repo.CountAttributedReservationsSince(ctx, sellerID, monthStart)
+	if err != nil {
+		return nil, err
+	}
 	commission, err := s.repo.SumGeneratedCommissionSince(ctx, sellerID, since)
+	if err != nil {
+		return nil, err
+	}
+	pendingCommission, err := s.repo.SumPendingCommission(ctx, sellerID)
 	if err != nil {
 		return nil, err
 	}
@@ -241,9 +259,13 @@ func (s *ReferralService) Metrics(ctx context.Context, sellerID uint, days int) 
 	metrics := &models.ReferralMetrics{
 		PeriodDays:             days,
 		Visits:                 visits,
+		UniqueVisitors:         uniqueVisitors,
+		VisitsThisMonth:        visitsThisMonth,
 		AttributedReservations: reservations,
+		ReservationsThisMonth:  reservationsThisMonth,
 		ConversionRate:         conversion,
 		GeneratedCommission:    commission,
+		PendingCommission:      pendingCommission,
 	}
 	if s.sellers != nil {
 		if seller, err := s.sellers.FindByID(ctx, sellerID); err == nil && seller != nil {
@@ -260,9 +282,11 @@ func (s *ReferralService) Metrics(ctx context.Context, sellerID uint, days int) 
 	return metrics, nil
 }
 
-// Reservations lists reservations attributed to the seller.
-func (s *ReferralService) Reservations(ctx context.Context, sellerID uint, limit int) ([]models.Contract, error) {
-	return s.repo.ListAttributedReservations(ctx, sellerID, limit)
+// Reservations lists reservations attributed to the seller. When includeAll is
+// true it returns the seller's latest reservations regardless of origin, which
+// is what the unified seller home shows.
+func (s *ReferralService) Reservations(ctx context.Context, sellerID uint, limit int, includeAll bool) ([]models.Contract, error) {
+	return s.repo.ListAttributedReservations(ctx, sellerID, limit, includeAll)
 }
 
 // SessionHash returns a stable, non-reversible visitor fingerprint.

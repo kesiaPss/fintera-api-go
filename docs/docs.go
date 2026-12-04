@@ -2995,6 +2995,39 @@ const docTemplate = `{
                         "name": "receipt",
                         "in": "formData",
                         "required": true
+                    },
+                    {
+                        "type": "number",
+                        "description": "Seller-declared received amount (may be partial)",
+                        "name": "amount",
+                        "in": "formData"
+                    },
+                    {
+                        "enum": [
+                            "transfer"
+                        ],
+                        "type": "string",
+                        "description": "Payment method",
+                        "name": "method",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payment date (YYYY-MM-DD)",
+                        "name": "payment_date",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Bank reference / authorization number",
+                        "name": "reference",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional collection note",
+                        "name": "note",
+                        "in": "formData"
                     }
                 ],
                 "responses": {
@@ -7822,6 +7855,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "boolean",
+                        "description": "Include reservations from every origin, not only referrals",
+                        "name": "all",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Seller ID (admin only)",
                         "name": "seller_id",
@@ -9079,6 +9118,9 @@ const docTemplate = `{
                 "authorization_number": {
                     "type": "string"
                 },
+                "collection_note": {
+                    "type": "string"
+                },
                 "contract_guid": {
                     "type": "string"
                 },
@@ -9088,6 +9130,9 @@ const docTemplate = `{
                 "contract_status": {
                     "description": "Contract details",
                     "type": "string"
+                },
+                "declared_amount": {
+                    "type": "number"
                 },
                 "description": {
                     "type": "string"
@@ -9136,6 +9181,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "payment_date": {
+                    "type": "string"
+                },
+                "payment_method": {
                     "type": "string"
                 },
                 "payment_type": {
@@ -9231,6 +9279,9 @@ const docTemplate = `{
                 "authorization_number": {
                     "type": "string"
                 },
+                "collection_note": {
+                    "type": "string"
+                },
                 "contract": {
                     "description": "Associations",
                     "allOf": [
@@ -9244,6 +9295,9 @@ const docTemplate = `{
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "declared_amount": {
+                    "type": "number"
                 },
                 "description": {
                     "type": "string"
@@ -9264,6 +9318,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "payment_date": {
+                    "type": "string"
+                },
+                "payment_method": {
                     "type": "string"
                 },
                 "payment_type": {
@@ -9304,6 +9361,9 @@ const docTemplate = `{
                 "authorization_number": {
                     "type": "string"
                 },
+                "collection_note": {
+                    "type": "string"
+                },
                 "contract_guid": {
                     "type": "string"
                 },
@@ -9313,6 +9373,9 @@ const docTemplate = `{
                 "contract_status": {
                     "description": "Contract details",
                     "type": "string"
+                },
+                "declared_amount": {
+                    "type": "number"
                 },
                 "description": {
                     "type": "string"
@@ -9358,6 +9421,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "payment_date": {
+                    "type": "string"
+                },
+                "payment_method": {
                     "type": "string"
                 },
                 "payment_type": {
@@ -9573,16 +9639,28 @@ const docTemplate = `{
                 "generated_commission": {
                     "type": "number"
                 },
+                "pending_commission": {
+                    "type": "number"
+                },
                 "period_days": {
                     "type": "integer"
                 },
                 "referral_guid": {
                     "type": "string"
                 },
+                "reservations_this_month": {
+                    "type": "integer"
+                },
                 "seller_name": {
                     "type": "string"
                 },
+                "unique_visitors": {
+                    "type": "integer"
+                },
                 "visits": {
+                    "type": "integer"
+                },
+                "visits_this_month": {
                     "type": "integer"
                 }
             }
@@ -10162,6 +10240,9 @@ const docTemplate = `{
         "services.SellerDashboardStats": {
             "type": "object",
             "properties": {
+                "accumulated_commission": {
+                    "type": "number"
+                },
                 "active_leads": {
                     "type": "integer"
                 },
@@ -10169,6 +10250,15 @@ const docTemplate = `{
                     "$ref": "#/definitions/services.DashboardChart"
                 },
                 "conversion_rate": {
+                    "type": "number"
+                },
+                "month_commission": {
+                    "type": "number"
+                },
+                "month_sales": {
+                    "type": "number"
+                },
+                "paid_commission": {
                     "type": "number"
                 },
                 "pending_commission": {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -152,7 +153,44 @@ func TestPaymentService_UpdateReceiptClearsRejectionReason(t *testing.T) {
 			*p.DocumentPath == "receipts/2026/11/new.pdf"
 	})).Return(nil)
 
-	err := service.UpdateReceipt(ctx, 5, "receipts/2026/11/new.pdf", "", "", 0)
+	err := service.UpdateReceipt(ctx, 5, "receipts/2026/11/new.pdf", PaymentReceiptDetails{}, 0)
+
+	assert.NoError(t, err)
+	paymentRepo.AssertExpectations(t)
+}
+
+func TestPaymentService_UpdateReceiptStoresCollectionDetails(t *testing.T) {
+	ctx := context.Background()
+
+	paymentRepo := new(mockPaymentRepo)
+	service := &PaymentService{repo: paymentRepo}
+	declared := 41200.0
+	paymentDate := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+
+	paymentRepo.On("FindByID", ctx, uint(8)).Return(&models.Payment{
+		ID:          8,
+		ContractID:  7,
+		Amount:      40000,
+		Status:      models.PaymentStatusPending,
+		PaymentType: models.PaymentTypeInstallment,
+	}, nil)
+	paymentRepo.On("Update", ctx, mock.MatchedBy(func(p *models.Payment) bool {
+		return p.ID == 8 &&
+			p.Status == models.PaymentStatusSubmitted &&
+			p.DeclaredAmount != nil && *p.DeclaredAmount == declared &&
+			p.PaymentMethod != nil && *p.PaymentMethod == models.PaymentMethodTransfer &&
+			p.PaymentDate != nil && p.PaymentDate.Equal(paymentDate) &&
+			p.CollectionNote != nil && *p.CollectionNote == "Pago parcial" &&
+			p.AuthorizationNumber != nil && *p.AuthorizationNumber == "TRX-90411"
+	})).Return(nil)
+
+	err := service.UpdateReceipt(ctx, 8, "receipts/2026/12/receipt.pdf", PaymentReceiptDetails{
+		AuthorizationNumber: "TRX-90411",
+		DeclaredAmount:      &declared,
+		PaymentMethod:       models.PaymentMethodTransfer,
+		PaymentDate:         &paymentDate,
+		Note:                "Pago parcial",
+	}, 0)
 
 	assert.NoError(t, err)
 	paymentRepo.AssertExpectations(t)

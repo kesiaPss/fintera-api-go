@@ -816,6 +816,8 @@ definitions:
         type: string
       authorization_number:
         type: string
+      collection_note:
+        type: string
       contract_guid:
         type: string
       contract_id:
@@ -823,6 +825,8 @@ definitions:
       contract_status:
         description: Contract details
         type: string
+      declared_amount:
+        type: number
       description:
         type: string
       due_date:
@@ -855,6 +859,8 @@ definitions:
       payer_account_name:
         type: string
       payment_date:
+        type: string
+      payment_method:
         type: string
       payment_type:
         type: string
@@ -917,6 +923,8 @@ definitions:
         type: integer
       authorization_number:
         type: string
+      collection_note:
+        type: string
       contract:
         allOf:
         - $ref: '#/definitions/models.Contract'
@@ -925,6 +933,8 @@ definitions:
         type: integer
       created_at:
         type: string
+      declared_amount:
+        type: number
       description:
         type: string
       due_date:
@@ -938,6 +948,8 @@ definitions:
       payer_account_name:
         type: string
       payment_date:
+        type: string
+      payment_method:
         type: string
       payment_type:
         type: string
@@ -964,6 +976,8 @@ definitions:
         type: string
       authorization_number:
         type: string
+      collection_note:
+        type: string
       contract_guid:
         type: string
       contract_id:
@@ -971,6 +985,8 @@ definitions:
       contract_status:
         description: Contract details
         type: string
+      declared_amount:
+        type: number
       description:
         type: string
       due_date:
@@ -1001,6 +1017,8 @@ definitions:
       payer_account_name:
         type: string
       payment_date:
+        type: string
+      payment_method:
         type: string
       payment_type:
         type: string
@@ -1143,13 +1161,21 @@ definitions:
         type: number
       generated_commission:
         type: number
+      pending_commission:
+        type: number
       period_days:
         type: integer
       referral_guid:
         type: string
+      reservations_this_month:
+        type: integer
       seller_name:
         type: string
+      unique_visitors:
+        type: integer
       visits:
+        type: integer
+      visits_this_month:
         type: integer
     type: object
   models.SellerContactResponse:
@@ -1530,11 +1556,19 @@ definitions:
     type: object
   services.SellerDashboardStats:
     properties:
+      accumulated_commission:
+        type: number
       active_leads:
         type: integer
       chart_data:
         $ref: '#/definitions/services.DashboardChart'
       conversion_rate:
+        type: number
+      month_commission:
+        type: number
+      month_sales:
+        type: number
+      paid_commission:
         type: number
       pending_commission:
         type: number
@@ -3440,6 +3474,28 @@ paths:
         name: receipt
         required: true
         type: file
+      - description: Seller-declared received amount (may be partial)
+        in: formData
+        name: amount
+        type: number
+      - description: Payment method
+        enum:
+        - transfer
+        in: formData
+        name: method
+        type: string
+      - description: Payment date (YYYY-MM-DD)
+        in: formData
+        name: payment_date
+        type: string
+      - description: Bank reference / authorization number
+        in: formData
+        name: reference
+        type: string
+      - description: Optional collection note
+        in: formData
+        name: note
+        type: string
       produces:
       - application/json
       responses:
@@ -6655,6 +6711,10 @@ paths:
         in: query
         name: limit
         type: integer
+      - description: Include reservations from every origin, not only referrals
+        in: query
+        name: all
+        type: boolean
       - description: Seller ID (admin only)
         in: query
         name: seller_id

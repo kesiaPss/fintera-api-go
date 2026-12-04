@@ -24,6 +24,9 @@ type Payment struct {
 	DocumentPath           *string    `json:"-"` // Receipt file path
 	AuthorizationNumber    *string    `gorm:"column:authorization_number;size:64" json:"authorization_number,omitempty"`
 	PayerAccountName       *string    `gorm:"column:payer_account_name;size:64" json:"payer_account_name,omitempty"`
+	DeclaredAmount         *float64   `gorm:"type:decimal(15,2)" json:"declared_amount,omitempty"`
+	PaymentMethod          *string    `gorm:"column:payment_method;size:30" json:"payment_method,omitempty"`
+	CollectionNote         *string    `gorm:"column:collection_note;type:text" json:"collection_note,omitempty"`
 	OverdueReminderSentAt  *time.Time `gorm:"column:overdue_reminder_sent_at" json:"-"`  // When overdue reminder email was last sent
 	UpcomingReminderSentAt *time.Time `gorm:"column:upcoming_reminder_sent_at" json:"-"` // When "due tomorrow" reminder was sent
 	CreatedAt              time.Time  `gorm:"index" json:"created_at"`
@@ -59,6 +62,11 @@ const (
 	PaymentTypeCapitalRepayment = "capital_repayment"
 )
 
+// Payment method constants (sellers register collections by transfer only).
+const (
+	PaymentMethodTransfer = "transfer"
+)
+
 // MaySubmit returns true if payment can transition to submitted
 func (p *Payment) MaySubmit() bool {
 	return p.Status == PaymentStatusPending && p.DocumentPath != nil
@@ -84,6 +92,32 @@ func (p *Payment) MayUndo() bool {
 // queries (pending/submitted) no longer pick them up.
 func (p *Payment) IsCancelled() bool {
 	return p.Status == PaymentStatusCancelled
+}
+
+// EffectivePaidAmount returns the amount to record on approval: the amount the
+// admin requested, then the amount the seller declared with the receipt, then
+// the full expected total (amount + interest).
+func (p *Payment) EffectivePaidAmount(requested float64) float64 {
+	if requested > 0 {
+		return requested
+	}
+	if p.DeclaredAmount != nil && *p.DeclaredAmount > 0 {
+		return *p.DeclaredAmount
+	}
+	total := p.Amount
+	if p.InterestAmount != nil {
+		total += *p.InterestAmount
+	}
+	return total
+}
+
+// EffectivePaymentDate keeps the date the seller declared with the receipt and
+// falls back to the approval time when none was provided.
+func (p *Payment) EffectivePaymentDate(now time.Time) time.Time {
+	if p.PaymentDate != nil {
+		return *p.PaymentDate
+	}
+	return now
 }
 
 // IsOverdue returns true if the payment's calendar due date has passed, in the
@@ -157,8 +191,11 @@ type PaymentResponse struct {
 	IsOverpayment   bool       `json:"is_overpayment"` // true when paid_amount > amount
 	RejectionReason *string    `json:"rejection_reason,omitempty"`
 
-	AuthorizationNumber *string `json:"authorization_number,omitempty"`
-	PayerAccountName    *string `json:"payer_account_name,omitempty"`
+	AuthorizationNumber *string  `json:"authorization_number,omitempty"`
+	PayerAccountName    *string  `json:"payer_account_name,omitempty"`
+	DeclaredAmount      *float64 `json:"declared_amount,omitempty"`
+	PaymentMethod       *string  `json:"payment_method,omitempty"`
+	CollectionNote      *string  `json:"collection_note,omitempty"`
 
 	// Contract details
 	ContractStatus    string  `json:"contract_status,omitempty"`
@@ -207,6 +244,9 @@ func (p *Payment) ToResponse() PaymentResponse {
 		IsPDF:               p.DocumentPath != nil && strings.HasSuffix(strings.ToLower(*p.DocumentPath), ".pdf"),
 		AuthorizationNumber: p.AuthorizationNumber,
 		PayerAccountName:    p.PayerAccountName,
+		DeclaredAmount:      p.DeclaredAmount,
+		PaymentMethod:       p.PaymentMethod,
+		CollectionNote:      p.CollectionNote,
 	}
 
 	if p.DocumentPath != nil && *p.DocumentPath != "" {
