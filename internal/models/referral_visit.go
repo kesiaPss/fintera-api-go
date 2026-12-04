@@ -23,9 +23,13 @@ func (ReferralVisit) TableName() string {
 type ReferralMetrics struct {
 	PeriodDays             int      `json:"period_days"`
 	Visits                 int64    `json:"visits"`
+	UniqueVisitors         int64    `json:"unique_visitors"`
+	VisitsThisMonth        int64    `json:"visits_this_month"`
 	AttributedReservations int64    `json:"attributed_reservations"`
+	ReservationsThisMonth  int64    `json:"reservations_this_month"`
 	ConversionRate         float64  `json:"conversion_rate"`
 	GeneratedCommission    float64  `json:"generated_commission"`
+	PendingCommission      float64  `json:"pending_commission"`
 	ReferralGUID           *string  `json:"referral_guid,omitempty"`
 	SellerName             string   `json:"seller_name,omitempty"`
 	CommissionRate         *float64 `json:"commission_rate,omitempty"`
@@ -46,6 +50,7 @@ type ReferralReservation struct {
 	ProjectName      string    `json:"project_name"`
 	Amount           *float64  `json:"amount"`
 	CommissionAmount float64   `json:"commission_amount"`
+	Origin           string    `json:"origin"`
 	Status           string    `json:"status"`
 	AssignmentStatus string    `json:"assignment_status"`
 	CreatedAt        time.Time `json:"created_at"`
@@ -65,6 +70,7 @@ func (c *Contract) ToReferralReservation() ReferralReservation {
 		ProjectName:      c.Lot.Project.Name,
 		Amount:           c.Amount,
 		CommissionAmount: c.CommissionAmount,
+		Origin:           c.CommissionOrigin,
 		Status:           c.Status,
 		AssignmentStatus: c.AssignmentStatus,
 		CreatedAt:        c.CreatedAt,

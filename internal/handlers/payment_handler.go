@@ -2,12 +2,13 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"strconv"
-
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sjperalta/fintera-api/internal/middleware"
@@ -40,6 +41,45 @@ func (h *PaymentHandler) saveReceipt(file multipart.File, header *multipart.File
 		return "", err
 	}
 	return h.storage.UploadFromBytes(webpData, "receipt.webp", "receipts")
+}
+
+// receiptDetailsFromRequest reads the optional collection data a seller enters
+// with the receipt. `reference` is accepted as an alias of the existing
+// authorization number so the seller UI can use one name.
+func receiptDetailsFromRequest(c *gin.Context) (services.PaymentReceiptDetails, error) {
+	details := services.PaymentReceiptDetails{
+		AuthorizationNumber: strings.TrimSpace(c.Request.FormValue("authorization_number")),
+		PayerAccountName:    strings.TrimSpace(c.Request.FormValue("payer_account_name")),
+		PaymentMethod:       strings.TrimSpace(c.Request.FormValue("method")),
+		Note:                strings.TrimSpace(c.Request.FormValue("note")),
+	}
+	if details.AuthorizationNumber == "" {
+		details.AuthorizationNumber = strings.TrimSpace(c.Request.FormValue("reference"))
+	}
+	if len(details.AuthorizationNumber) > 64 || len(details.PayerAccountName) > 64 {
+		return details, fmt.Errorf("los datos bancarios no pueden exceder 64 caracteres")
+	}
+	if len(details.Note) > 1000 {
+		return details, fmt.Errorf("la nota no puede exceder 1000 caracteres")
+	}
+	if details.PaymentMethod != "" && details.PaymentMethod != models.PaymentMethodTransfer {
+		return details, fmt.Errorf("método de pago no válido")
+	}
+	if raw := strings.TrimSpace(c.Request.FormValue("amount")); raw != "" {
+		amount, err := strconv.ParseFloat(raw, 64)
+		if err != nil || amount <= 0 {
+			return details, fmt.Errorf("monto recibido no válido")
+		}
+		details.DeclaredAmount = &amount
+	}
+	if raw := strings.TrimSpace(c.Request.FormValue("payment_date")); raw != "" {
+		date, err := time.Parse(models.DateOnlyLayout, raw)
+		if err != nil {
+			return details, fmt.Errorf("fecha del pago no válida")
+		}
+		details.PaymentDate = &date
+	}
+	return details, nil
 }
 
 // @Summary List Payments
@@ -260,6 +300,11 @@ func (h *PaymentHandler) Reject(c *gin.Context) {
 // @Produce json
 // @Param payment_id path int true "Payment ID"
 // @Param receipt formData file true "Receipt File"
+// @Param amount formData number false "Seller-declared received amount (may be partial)"
+// @Param method formData string false "Payment method" Enums(transfer)
+// @Param payment_date formData string false "Payment date (YYYY-MM-DD)"
+// @Param reference formData string false "Bank reference / authorization number"
+// @Param note formData string false "Optional collection note"
 // @Success 200 {object} map[string]string
 // @Security BearerAuth
 // @Router /payments/{payment_id}/receipt [post]
@@ -313,10 +358,9 @@ func (h *PaymentHandler) UploadReceipt(c *gin.Context) {
 		return
 	}
 
-	authorizationNumber := strings.TrimSpace(c.Request.FormValue("authorization_number"))
-	payerAccountName := strings.TrimSpace(c.Request.FormValue("payer_account_name"))
-	if len(authorizationNumber) > 64 || len(payerAccountName) > 64 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Los datos bancarios no pueden exceder 64 caracteres"})
+	details, err := receiptDetailsFromRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -326,11 +370,10 @@ func (h *PaymentHandler) UploadReceipt(c *gin.Context) {
 		return
 	}
 
-	if err := h.paymentService.UpdateReceipt(c.Request.Context(), uint(id), path, authorizationNumber, payerAccountName, middleware.GetUserID(c)); err != nil {
+	if err := h.paymentService.UpdateReceipt(c.Request.Context(), uint(id), path, details, middleware.GetUserID(c)); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
-
 	c.JSON(http.StatusOK, gin.H{"message": "Comprobante subido exitosamente"})
 }
 
@@ -371,10 +414,9 @@ func (h *PaymentHandler) UploadPublicReservationReceipt(c *gin.Context) {
 		return
 	}
 
-	authorizationNumber := strings.TrimSpace(c.Request.FormValue("authorization_number"))
-	payerAccountName := strings.TrimSpace(c.Request.FormValue("payer_account_name"))
-	if len(authorizationNumber) > 64 || len(payerAccountName) > 64 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Los datos bancarios no pueden exceder 64 caracteres"})
+	details, err := receiptDetailsFromRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -384,7 +426,7 @@ func (h *PaymentHandler) UploadPublicReservationReceipt(c *gin.Context) {
 		return
 	}
 
-	if err := h.paymentService.UpdateReceipt(c.Request.Context(), uint(id), path, authorizationNumber, payerAccountName, 0); err != nil {
+	if err := h.paymentService.UpdateReceipt(c.Request.Context(), uint(id), path, details, 0); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}

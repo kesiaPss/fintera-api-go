@@ -108,19 +108,13 @@ func (s *PaymentService) Approve(ctx context.Context, id uint, amount, interestA
 		return nil, err
 	}
 
-	// Default to full payment amount (Amount + InterestAmount) if not specified
-	if paidAmount <= 0 {
-		total := payment.Amount
-		if payment.InterestAmount != nil {
-			total += *payment.InterestAmount
-		}
-		paidAmount = total
-	}
+	paidAmount = payment.EffectivePaidAmount(paidAmount)
 
 	now := time.Now()
+	paymentDate := payment.EffectivePaymentDate(now)
 	payment.Status = models.PaymentStatusPaid
 	payment.PaidAmount = &paidAmount
-	payment.PaymentDate = &now
+	payment.PaymentDate = &paymentDate
 	payment.ApprovedAt = &now
 	payment.ApprovedByUserID = &actorID
 
@@ -297,8 +291,20 @@ func (s *PaymentService) Reject(ctx context.Context, id uint, actorID uint, reas
 	return payment, nil
 }
 
+// PaymentReceiptDetails carries the optional collection data a seller enters
+// with the receipt. All values are declarations: they do not change the
+// contract balance until an admin approves the payment.
+type PaymentReceiptDetails struct {
+	AuthorizationNumber string
+	PayerAccountName    string
+	DeclaredAmount      *float64
+	PaymentMethod       string
+	PaymentDate         *time.Time
+	Note                string
+}
+
 func (s *PaymentService) UpdateReceiptPath(ctx context.Context, id uint, path string) error {
-	return s.UpdateReceipt(ctx, id, path, "", "", 0)
+	return s.UpdateReceipt(ctx, id, path, PaymentReceiptDetails{}, 0)
 }
 
 // ValidateReceiptUpload rejects receipts for payments that no longer accept
@@ -335,8 +341,10 @@ func (s *PaymentService) ValidateReceiptUpload(ctx context.Context, payment *mod
 	return nil
 }
 
-// UpdateReceipt stores the uploaded receipt plus the optional bank metadata.
-func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path, authorizationNumber, payerAccountName string, actorID uint) error {
+// UpdateReceipt stores the uploaded receipt plus the seller's optional
+// collection details (received amount, method, payment date, reference and
+// note). The payment still waits for admin approval.
+func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path string, details PaymentReceiptDetails, actorID uint) error {
 	payment, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
@@ -350,11 +358,23 @@ func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path, autho
 	payment.Status = models.PaymentStatusSubmitted
 	// A new receipt starts a fresh review; the previous rejection no longer applies.
 	payment.RejectionReason = nil
-	if authorizationNumber != "" {
-		payment.AuthorizationNumber = &authorizationNumber
+	if details.AuthorizationNumber != "" {
+		payment.AuthorizationNumber = &details.AuthorizationNumber
 	}
-	if payerAccountName != "" {
-		payment.PayerAccountName = &payerAccountName
+	if details.PayerAccountName != "" {
+		payment.PayerAccountName = &details.PayerAccountName
+	}
+	if details.DeclaredAmount != nil && *details.DeclaredAmount > 0 {
+		payment.DeclaredAmount = details.DeclaredAmount
+	}
+	if details.PaymentMethod != "" {
+		payment.PaymentMethod = &details.PaymentMethod
+	}
+	if details.PaymentDate != nil {
+		payment.PaymentDate = details.PaymentDate
+	}
+	if details.Note != "" {
+		payment.CollectionNote = &details.Note
 	}
 
 	if err := s.repo.Update(ctx, payment); err != nil {

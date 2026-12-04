@@ -114,6 +114,7 @@ func (h *ReferralHandler) Metrics(c *gin.Context) {
 // @Tags Referrals
 // @Produce json
 // @Param limit query int false "Maximum rows" default(50)
+// @Param all query bool false "Include reservations from every origin, not only referrals"
 // @Param seller_id query int false "Seller ID (admin only)"
 // @Success 200 {object} map[string]interface{}
 // @Failure 403 {object} map[string]string
@@ -126,7 +127,8 @@ func (h *ReferralHandler) Reservations(c *gin.Context) {
 		return
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	contracts, err := h.referral.Reservations(c.Request.Context(), sellerID, limit)
+	includeAll, _ := strconv.ParseBool(c.DefaultQuery("all", "false"))
+	contracts, err := h.referral.Reservations(c.Request.Context(), sellerID, limit, includeAll)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "No se pudieron cargar los referidos"})
 		return

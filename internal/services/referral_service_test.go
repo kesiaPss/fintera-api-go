@@ -104,7 +104,15 @@ func TestReferralAttributionExpiresAfterThirtyDays(t *testing.T) {
 }
 
 func TestReferralMetrics(t *testing.T) {
-	repo := &fakeReferralRepo{visitsCount: 10, reservations: 2, commission: 1500}
+	repo := &fakeReferralRepo{
+		visitsCount:    10,
+		uniqueVisitors: 4,
+		visitsMonth:    3,
+		reservations:   2,
+		reservationsMo: 1,
+		commission:     1500,
+		pendingComm:    900,
+	}
 	guid := testReferralGUID
 	override := 6.0
 	seller := &models.User{
@@ -129,6 +137,10 @@ func TestReferralMetrics(t *testing.T) {
 	}
 	if metrics.GeneratedCommission != 1500 {
 		t.Fatalf("commission = %v", metrics.GeneratedCommission)
+	}
+	if metrics.UniqueVisitors != 4 || metrics.VisitsThisMonth != 3 ||
+		metrics.ReservationsThisMonth != 1 || metrics.PendingCommission != 900 {
+		t.Fatalf("new referral metrics = %+v", metrics)
 	}
 	if metrics.ReferralGUID == nil || *metrics.ReferralGUID != guid {
 		t.Fatalf("referral_guid = %v", metrics.ReferralGUID)
@@ -161,5 +173,21 @@ func TestSessionHashIsDeterministicAndAnonymized(t *testing.T) {
 	}
 	if strings.Contains(first, "10.0.0.1") {
 		t.Fatal("session hash must not expose the IP")
+	}
+}
+
+func TestReferralReservationsPassesIncludeAll(t *testing.T) {
+	repo := &fakeReferralRepo{contracts: []models.Contract{{ID: 9}}}
+	service := NewReferralService(repo, newFakeSellerRepo(), &config.Config{})
+
+	got, err := service.Reservations(context.Background(), 3, 10, true)
+	if err != nil {
+		t.Fatalf("Reservations: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != 9 {
+		t.Fatalf("reservations = %+v", got)
+	}
+	if !repo.includeAllSeen {
+		t.Fatal("includeAll must be forwarded to the repository")
 	}
 }

@@ -1,6 +1,9 @@
 package models
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestPaymentToResponseIncludesContractGUID(t *testing.T) {
 	payment := &Payment{
@@ -46,5 +49,40 @@ func TestPaymentIsCancelled(t *testing.T) {
 		if payment.IsCancelled() {
 			t.Errorf("IsCancelled(%q) = true, want false", status)
 		}
+	}
+}
+
+func TestPaymentEffectivePaidAmount(t *testing.T) {
+	declared := 41200.0
+	interest := 1200.0
+	payment := &Payment{Amount: 40000, InterestAmount: &interest}
+
+	if got := payment.EffectivePaidAmount(50000); got != 50000 {
+		t.Fatalf("requested amount = %v, want 50000", got)
+	}
+
+	payment.DeclaredAmount = &declared
+	if got := payment.EffectivePaidAmount(0); got != declared {
+		t.Fatalf("declared amount = %v, want %v", got, declared)
+	}
+
+	payment.DeclaredAmount = nil
+	if got := payment.EffectivePaidAmount(0); got != 41200 {
+		t.Fatalf("expected total = %v, want 41200", got)
+	}
+}
+
+func TestPaymentEffectivePaymentDate(t *testing.T) {
+	declared := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	payment := &Payment{PaymentDate: &declared}
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+
+	if got := payment.EffectivePaymentDate(now); !got.Equal(declared) {
+		t.Fatalf("payment date = %v, want declared %v", got, declared)
+	}
+
+	payment.PaymentDate = nil
+	if got := payment.EffectivePaymentDate(now); !got.Equal(now) {
+		t.Fatalf("payment date = %v, want now %v", got, now)
 	}
 }

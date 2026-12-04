@@ -460,6 +460,22 @@ must migrate to the `*_export` equivalents.
 | `GET` | `/notifications/:notification_id` | authenticated |
 | `DELETE` | `/notifications/:notification_id` | authenticated |
 
+#### Receipt upload and seller collections
+
+`POST /payments/:payment_id/upload_receipt` accepts the receipt plus the
+seller's optional collection details: `amount` (declared received amount,
+partial allowed), `method` (`transfer`), `payment_date` (`YYYY-MM-DD`),
+`reference` (alias of `authorization_number`) and `note`. The payment moves to
+`submitted`; the balance only changes when an admin approves it, using the
+declared amount as the default when the approval does not send one.
+
+#### Referral reservations
+
+`GET /vendedor/referrals/reservations` returns the seller's attributed
+reservations. With `all=true` it returns the seller's latest reservations from
+every origin, each with its `origin` (`referral`, `direct`, `historical`); the
+unified seller home uses this mode for its recent-reservations list.
+
 ### Identity documents (DNI and RTN)
 
 A person has at most two identity documents, one per kind (`dni`, `rtn`), and

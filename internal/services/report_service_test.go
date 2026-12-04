@@ -549,3 +549,44 @@ func TestGenerateUserBalancePDFUsesConfiguredBrand(t *testing.T) {
 	assert.Contains(t, content, "Grupo Alpha")
 	assert.NotContains(t, content, "FINTERA", "the hardcoded brand must not remain")
 }
+
+func TestGetSellerDashboardStatsCommissionSplit(t *testing.T) {
+	amountA := 300000.0
+	amountB := 100000.0
+	paidAt := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	paidAtOtherMonth := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	approvedAt := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+
+	contracts := []models.Contract{
+		{
+			ID:               1,
+			Amount:           &amountA,
+			CommissionAmount: 18000,
+			CommissionPaidAt: &paidAt,
+			ApprovedAt:       &approvedAt,
+			Status:           models.ContractStatusApproved,
+		},
+		{
+			ID:               2,
+			Amount:           &amountB,
+			CommissionAmount: 6000,
+			CommissionPaidAt: &paidAtOtherMonth,
+			ApprovedAt:       &approvedAt,
+			Status:           models.ContractStatusApproved,
+		},
+	}
+	mockRepo := &mockContractRepository{
+		mockList: func(context.Context, *repository.ContractQuery) ([]models.Contract, int64, error) {
+			return contracts, int64(len(contracts)), nil
+		},
+	}
+	service := NewReportService(nil, mockRepo, nil, nil)
+
+	stats, err := service.GetSellerDashboardStats(context.Background(), 3, 12, 2026)
+	require.NoError(t, err)
+
+	assert.Equal(t, 400000.0, stats.MonthSales)
+	assert.Equal(t, 24000.0, stats.MonthCommission)
+	assert.Equal(t, 24000.0, stats.AccumulatedCommission)
+	assert.Equal(t, 18000.0, stats.PaidCommission)
+}

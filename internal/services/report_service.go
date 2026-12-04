@@ -1062,12 +1062,16 @@ func (s *ReportService) GenerateRescissionContractPDF(ctx context.Context, contr
 
 // SellerDashboardStats holds aggregated data for the seller dashboard
 type SellerDashboardStats struct {
-	TotalSalesValue   float64          `json:"total_sales_value"`
-	ActiveLeads       int64            `json:"active_leads"`
-	PendingCommission float64          `json:"pending_commission"`
-	ConversionRate    float64          `json:"conversion_rate"`
-	ChartData         DashboardChart   `json:"chart_data"`
-	RecentCustomers   []RecentCustomer `json:"recent_customers"`
+	TotalSalesValue       float64          `json:"total_sales_value"`
+	ActiveLeads           int64            `json:"active_leads"`
+	PendingCommission     float64          `json:"pending_commission"`
+	MonthSales            float64          `json:"month_sales"`
+	MonthCommission       float64          `json:"month_commission"`
+	PaidCommission        float64          `json:"paid_commission"`
+	AccumulatedCommission float64          `json:"accumulated_commission"`
+	ConversionRate        float64          `json:"conversion_rate"`
+	ChartData             DashboardChart   `json:"chart_data"`
+	RecentCustomers       []RecentCustomer `json:"recent_customers"`
 }
 
 type DashboardChart struct {
@@ -1136,6 +1140,55 @@ func (s *ReportService) GetSellerDashboardStats(ctx context.Context, userID uint
 	}
 	stats.TotalSalesValue = totalSales
 	stats.PendingCommission = totalCommission
+
+	// 3b. Commission split for the seller home: target month, plus the year
+	// accumulated and the part already paid this month.
+	commissionOf := func(c models.Contract) float64 {
+		if c.CommissionAmount != 0 {
+			return c.CommissionAmount
+		}
+		return c.CalculateCommission()
+	}
+
+	monthQuery := &repository.ContractQuery{
+		ListQuery: repository.NewListQuery(),
+		UserID:    userID,
+		Status:    models.ContractStatusApproved,
+	}
+	monthQuery.Filters["approved_from"] = targetDate.Format("2006-01-02")
+	monthQuery.Filters["approved_to"] = endOfRange.Format("2006-01-02")
+	monthContracts, _, err := s.contractRepo.List(ctx, monthQuery)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range monthContracts {
+		if c.Amount != nil {
+			stats.MonthSales += *c.Amount
+		}
+		stats.MonthCommission += commissionOf(c)
+	}
+
+	yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
+	yearEnd := time.Date(year, time.December, 31, 23, 59, 59, 0, time.UTC)
+	yearQuery := &repository.ContractQuery{
+		ListQuery: repository.NewListQuery(),
+		UserID:    userID,
+		Status:    models.ContractStatusApproved,
+	}
+	yearQuery.Filters["approved_from"] = yearStart.Format("2006-01-02")
+	yearQuery.Filters["approved_to"] = yearEnd.Format("2006-01-02")
+	yearContracts, _, err := s.contractRepo.List(ctx, yearQuery)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range yearContracts {
+		stats.AccumulatedCommission += commissionOf(c)
+		if c.CommissionPaidAt != nil &&
+			!c.CommissionPaidAt.Before(targetDate) &&
+			!c.CommissionPaidAt.After(endOfRange) {
+			stats.PaidCommission += commissionOf(c)
+		}
+	}
 
 	// 4. Conversion Rate (last 6 months: approved / (approved + active leads) * 100)
 	approvedCount := float64(len(approvedContracts))
