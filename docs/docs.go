@@ -2736,6 +2736,12 @@ const docTemplate = `{
                         "description": "Filter by status",
                         "name": "status",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by applicant name, email, phone, identity, payment description, lot, project, or contract id/guid",
+                        "name": "search_term",
+                        "in": "query"
                     }
                 ],
                 "responses": {

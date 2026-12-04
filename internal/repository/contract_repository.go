@@ -387,12 +387,18 @@ func (r *contractRepository) List(ctx context.Context, query *ContractQuery) ([]
 
 	// Apply search (JOINs only for filtering; associations loaded via Preload below)
 	if query.Search != "" {
-		search := "%" + query.Search + "%"
-		db = db.Joins("LEFT JOIN users ON users.id = contracts.applicant_user_id").
-			Joins("LEFT JOIN lots ON lots.id = contracts.lot_id").
-			Joins("LEFT JOIN projects ON projects.id = lots.project_id").
-			Where("users.full_name ILIKE ? OR users.email ILIKE ? OR lots.name ILIKE ? OR projects.name ILIKE ? OR contracts.guid ILIKE ?",
-				search, search, search, search, search)
+		if id, err := strconv.Atoi(strings.TrimSpace(query.Search)); err == nil {
+			// A numeric search_term targets the contract number exactly, so
+			// "5" never pulls lots like "Lote 005" or contract #56.
+			db = db.Where("contracts.id = ?", id)
+		} else {
+			search := "%" + query.Search + "%"
+			db = db.Joins("LEFT JOIN users ON users.id = contracts.applicant_user_id").
+				Joins("LEFT JOIN lots ON lots.id = contracts.lot_id").
+				Joins("LEFT JOIN projects ON projects.id = lots.project_id").
+				Where("users.full_name ILIKE ? OR users.email ILIKE ? OR lots.name ILIKE ? OR projects.name ILIKE ? OR contracts.id::text ILIKE ? OR contracts.guid ILIKE ?",
+					search, search, search, search, search, search)
+		}
 	}
 
 	// Count total using a separate session so the main query is not altered by Count()
@@ -1063,8 +1069,8 @@ func (r *paymentRepository) List(ctx context.Context, query *ListQuery) ([]model
 		term := "%" + search + "%"
 		where := "(users.full_name ILIKE ? OR users.email ILIKE ? OR users.phone ILIKE ? OR users.identity ILIKE ? OR " +
 			"COALESCE(payments.description, '') ILIKE ? OR lots.name ILIKE ? OR COALESCE(lots.address, '') ILIKE ? OR " +
-			"projects.name ILIKE ? OR projects.address ILIKE ?)"
-		args := []interface{}{term, term, term, term, term, term, term, term, term}
+			"projects.name ILIKE ? OR projects.address ILIKE ? OR contracts.id::text ILIKE ? OR contracts.guid ILIKE ?)"
+		args := []interface{}{term, term, term, term, term, term, term, term, term, term, term}
 		if paymentID, err := strconv.ParseUint(search, 10, 64); err == nil {
 			where = where[:len(where)-1] + " OR payments.id = ?)"
 			args = append(args, uint(paymentID))
