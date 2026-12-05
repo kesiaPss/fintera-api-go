@@ -33,7 +33,7 @@
 
 ## 10. Cash mirrors bank with a months window
 
-- [x] 10.1 Migration `000056_add_cash_payment_due_months` (up/down): `cash_payment_due_months` (default 6) on `general_settings`, plus the idempotent `000057` consolidation for deployments that applied the earlier min/max pair.
+- [x] 10.1 Migration `000056_add_cash_payment_due_months` (up/down): `cash_payment_due_months` (default 6) on `general_settings`. The intermediate min/max consolidation (`000057`) was removed: those variants never shipped, so 0056 owns the final column.
 - [x] 10.2 Model/patch/response/policy + defaults; service defaults and validation (1–100, `ErrInvalidCashPaymentWindow`); handler accepts the field.
 - [x] 10.3 `GenerateSchedule`: cash with a prima produces reservation + `down_payment` + one `full` of `price − prima`; legacy cash without a prima keeps two rows. `Preview` summary mirrors bank for cash.
 - [x] 10.4 `ValidateContractPricing`: cash with a prima gets the direct prima/reserve checks; without one keeps the policy-prima reserve rule.
@@ -46,8 +46,8 @@
 
 ## 6. Bank payment window setting
 
-- [x] 6.1 Migration `000055_add_bank_payment_due_months` (up/down): `bank_payment_due_months INTEGER NOT NULL DEFAULT 4` on `general_settings` (000058 consolidates deployments that applied the day-based variant).
-- [x] 6.2 `internal/models/general_settings.go`: column + JSON field, request DTO, `SettingsPolicy` + snapshot, `DefaultBankPaymentDueDays = 90`.
+- [x] 6.1 Migration `000055_add_bank_payment_due_months` (up/down): `bank_payment_due_months INTEGER NOT NULL DEFAULT 4` on `general_settings`. The intermediate day-based consolidation (`000058`) was removed: those variants never shipped, so 0055 owns the final column.
+- [x] 6.2 `internal/models/general_settings.go`: column + JSON field, request DTO, `SettingsPolicy` + snapshot, `DefaultBankPaymentDueMonths = 4`.
 - [x] 6.3 `internal/services/general_settings_service.go`: validate 1–100 months; `internal/handlers/general_settings_handler.go`: accept the field.
-- [x] 6.4 `ProvisionalBankDate` uses `BankPaymentDueDays`, never falling before the prima-balance window; update the resolve tests.
+- [x] 6.4 `ProvisionalBankDate` uses `BankPaymentDueMonths`, never falling before the prima-balance window; update the resolve tests.
 - [x] 6.5 Settings service/handler tests for the new field; `make swagger`.
