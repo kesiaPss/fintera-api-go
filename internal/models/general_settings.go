@@ -26,13 +26,13 @@ const (
 	DefaultBankPaymentDueMonths = 4
 	// CashPaymentDueMonths is the admin-configured window, in months, for a
 	// cash contract's balance payment: the schedule dates it at today + months.
-	DefaultCashPaymentDueMonths = 6
-	DefaultUpcomingReminderDays              = 1
-	DefaultEmailNotificationsEnabled         = true
-	DefaultOverdueRemindersEnabled           = true
-	DefaultCurrency                          = "HNL"
-	DefaultLocale                            = "es"
-	DefaultTimezone                          = "America/Tegucigalpa"
+	DefaultCashPaymentDueMonths      = 6
+	DefaultUpcomingReminderDays      = 1
+	DefaultEmailNotificationsEnabled = true
+	DefaultOverdueRemindersEnabled   = true
+	DefaultCurrency                  = "HNL"
+	DefaultLocale                    = "es"
+	DefaultTimezone                  = "America/Tegucigalpa"
 	// Financing limits. A reservation is an advance on the down payment, so its
 	// minimum is a share of the prima; the prima itself is bounded as a share of
 	// the lot price.
