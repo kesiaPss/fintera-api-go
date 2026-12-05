@@ -21,6 +21,12 @@ const (
 	DefaultRequireTaxDocument                = true
 	DefaultDownPaymentDueDays                = 14
 	DefaultDownPaymentDueDaysWithReservation = 21
+	// BankPaymentDueMonths is the provisional window, in months, for a bank
+	// contract's balance payment when the bank has not confirmed a date.
+	DefaultBankPaymentDueMonths = 4
+	// CashPaymentDueMonths is the admin-configured window, in months, for a
+	// cash contract's balance payment: the schedule dates it at today + months.
+	DefaultCashPaymentDueMonths = 6
 	DefaultUpcomingReminderDays              = 1
 	DefaultEmailNotificationsEnabled         = true
 	DefaultOverdueRemindersEnabled           = true
@@ -55,6 +61,8 @@ type GeneralSettings struct {
 	ReservationDueDays                int        `gorm:"column:reservation_due_days;not null;default:7" json:"reservation_due_days"`
 	DownPaymentDueDays                int        `gorm:"column:down_payment_due_days;not null;default:14" json:"down_payment_due_days"`
 	DownPaymentDueDaysWithReservation int        `gorm:"column:down_payment_due_days_with_reservation;not null;default:21" json:"down_payment_due_days_with_reservation"`
+	BankPaymentDueMonths              int        `gorm:"column:bank_payment_due_months;not null;default:4" json:"bank_payment_due_months"`
+	CashPaymentDueMonths              int        `gorm:"column:cash_payment_due_months;not null;default:6" json:"cash_payment_due_months"`
 	EmailNotificationsEnabled         bool       `gorm:"column:email_notifications_enabled;not null;default:true" json:"email_notifications_enabled"`
 	OverdueRemindersEnabled           bool       `gorm:"column:overdue_reminders_enabled;not null;default:true" json:"overdue_reminders_enabled"`
 	UpcomingReminderDays              int        `gorm:"column:upcoming_reminder_days;not null;default:1" json:"upcoming_reminder_days"`
@@ -90,6 +98,8 @@ type GeneralSettingsPatch struct {
 	ReservationDueDays                *int       `json:"reservation_due_days"`
 	DownPaymentDueDays                *int       `json:"down_payment_due_days"`
 	DownPaymentDueDaysWithReservation *int       `json:"down_payment_due_days_with_reservation"`
+	BankPaymentDueMonths              *int       `json:"bank_payment_due_months"`
+	CashPaymentDueMonths              *int       `json:"cash_payment_due_months"`
 	EmailNotificationsEnabled         *bool      `json:"email_notifications_enabled"`
 	OverdueRemindersEnabled           *bool      `json:"overdue_reminders_enabled"`
 	UpcomingReminderDays              *int       `json:"upcoming_reminder_days"`
@@ -145,6 +155,12 @@ func (p *GeneralSettingsPatch) Apply(settings *GeneralSettings) {
 	}
 	if p.DownPaymentDueDaysWithReservation != nil {
 		settings.DownPaymentDueDaysWithReservation = *p.DownPaymentDueDaysWithReservation
+	}
+	if p.BankPaymentDueMonths != nil {
+		settings.BankPaymentDueMonths = *p.BankPaymentDueMonths
+	}
+	if p.CashPaymentDueMonths != nil {
+		settings.CashPaymentDueMonths = *p.CashPaymentDueMonths
 	}
 	if p.EmailNotificationsEnabled != nil {
 		settings.EmailNotificationsEnabled = *p.EmailNotificationsEnabled
@@ -230,6 +246,8 @@ func DefaultGeneralSettings() *GeneralSettings {
 		ReservationDueDays:                DefaultReservationDueDays,
 		DownPaymentDueDays:                DefaultDownPaymentDueDays,
 		DownPaymentDueDaysWithReservation: DefaultDownPaymentDueDaysWithReservation,
+		BankPaymentDueMonths:              DefaultBankPaymentDueMonths,
+		CashPaymentDueMonths:              DefaultCashPaymentDueMonths,
 		EmailNotificationsEnabled:         DefaultEmailNotificationsEnabled,
 		OverdueRemindersEnabled:           DefaultOverdueRemindersEnabled,
 		UpcomingReminderDays:              DefaultUpcomingReminderDays,
@@ -255,6 +273,8 @@ type GeneralSettingsResponse struct {
 	ReservationDueDays                int     `json:"reservation_due_days"`
 	DownPaymentDueDays                int     `json:"down_payment_due_days"`
 	DownPaymentDueDaysWithReservation int     `json:"down_payment_due_days_with_reservation"`
+	BankPaymentDueMonths              int     `json:"bank_payment_due_months"`
+	CashPaymentDueMonths              int     `json:"cash_payment_due_months"`
 	DownPaymentMinPercent             float64 `json:"down_payment_min_percent"`
 	DownPaymentMaxPercent             float64 `json:"down_payment_max_percent"`
 	PaymentTermMin                    int     `json:"payment_term_min"`
@@ -296,6 +316,8 @@ func (s *GeneralSettings) ToResponse() GeneralSettingsResponse {
 		ReservationDueDays:                positive(s.ReservationDueDays, DefaultReservationDueDays),
 		DownPaymentDueDays:                positive(s.DownPaymentDueDays, DefaultDownPaymentDueDays),
 		DownPaymentDueDaysWithReservation: positive(s.DownPaymentDueDaysWithReservation, DefaultDownPaymentDueDaysWithReservation),
+		BankPaymentDueMonths:              positive(s.BankPaymentDueMonths, DefaultBankPaymentDueMonths),
+		CashPaymentDueMonths:              positive(s.CashPaymentDueMonths, DefaultCashPaymentDueMonths),
 		DownPaymentMinPercent:             percentOrDefault(s.DownPaymentMinPercent, DefaultDownPaymentMinPercent),
 		DownPaymentMaxPercent:             percentOrDefault(s.DownPaymentMaxPercent, DefaultDownPaymentMaxPercent),
 		PaymentTermMin:                    positive(s.PaymentTermMin, DefaultPaymentTermMin),
@@ -355,6 +377,8 @@ func (s *GeneralSettings) ToPolicy() SettingsPolicy {
 		ReservationDueDays:                positive(s.ReservationDueDays, DefaultReservationDueDays),
 		DownPaymentDueDays:                positive(s.DownPaymentDueDays, DefaultDownPaymentDueDays),
 		DownPaymentDueDaysWithReservation: positive(s.DownPaymentDueDaysWithReservation, DefaultDownPaymentDueDaysWithReservation),
+		BankPaymentDueMonths:              positive(s.BankPaymentDueMonths, DefaultBankPaymentDueMonths),
+		CashPaymentDueMonths:              positive(s.CashPaymentDueMonths, DefaultCashPaymentDueMonths),
 		DownPaymentMinPercent:             percentOrDefault(s.DownPaymentMinPercent, DefaultDownPaymentMinPercent),
 		DownPaymentMaxPercent:             percentOrDefault(s.DownPaymentMaxPercent, DefaultDownPaymentMaxPercent),
 		PaymentTermMin:                    positive(s.PaymentTermMin, DefaultPaymentTermMin),
@@ -397,6 +421,8 @@ type SettingsPolicy struct {
 	ReservationDueDays                int
 	DownPaymentDueDays                int
 	DownPaymentDueDaysWithReservation int
+	BankPaymentDueMonths              int
+	CashPaymentDueMonths              int
 	DownPaymentMinPercent             float64
 	DownPaymentMaxPercent             float64
 	PaymentTermMin                    int
@@ -506,6 +532,8 @@ func defaultSettingsPolicy() SettingsPolicy {
 	return SettingsPolicy{
 		HoldHours:                         DefaultReservationHoldHours,
 		MinAmount:                         DefaultReservationMinAmount,
+		BankPaymentDueMonths:              DefaultBankPaymentDueMonths,
+		CashPaymentDueMonths:              DefaultCashPaymentDueMonths,
 		ReservationDueDays:                DefaultReservationDueDays,
 		DownPaymentDueDays:                DefaultDownPaymentDueDays,
 		DownPaymentDueDaysWithReservation: DefaultDownPaymentDueDaysWithReservation,

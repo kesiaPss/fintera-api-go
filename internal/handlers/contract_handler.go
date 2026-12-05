@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -312,20 +311,10 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 	financingType := strings.TrimSpace(strings.ToLower(c.Request.FormValue("contract[financing_type]")))
 	reserveAmount, _ := strconv.ParseFloat(c.Request.FormValue("contract[reserve_amount]"), 64)
 	downPayment, _ := strconv.ParseFloat(c.Request.FormValue("contract[down_payment]"), 64)
-	// Direct financing prices the reservation as a share of the prima, which
-	// ValidateContractPricing enforces. Without a prima (bank/cash) the
-	// configured absolute floor is the only meaningful minimum, and it is still
-	// enforced server-side so a hand-built request cannot bypass it.
-	if financingType != models.FinancingTypeDirect {
-		if minAmount := models.SettingsPolicySnapshot().MinAmount; reserveAmount < minAmount {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":      fmt.Sprintf("el monto mínimo de reserva es %s", services.FormatPolicyAmount(minAmount)),
-				"code":       "RESERVE_AMOUNT_BELOW_MINIMUM",
-				"min_amount": minAmount,
-			})
-			return
-		}
-	}
+	// Every modality prices the reservation as a share of the prima, which
+	// ValidateContractPricing enforces once the lot price is known. Direct and
+	// bank check the declared prima's window and the reserve's share of it;
+	// cash checks the reserve against the prima the policy derives.
 	maxPaymentDateStr := strings.TrimSpace(c.Request.FormValue("contract[max_payment_date]"))
 	bankName := strings.TrimSpace(c.Request.FormValue("contract[bank_name]"))
 	bankCreditStatusStr := strings.TrimSpace(c.Request.FormValue("contract[bank_credit_status]"))
@@ -724,6 +713,21 @@ type UpdateContractRequest struct {
 	Note             *string  `json:"note"`
 }
 
+// hasNestedContractFields reports whether the nested {"contract": {...}} body
+// carried at least one field. Every field of the update request is a pointer,
+// so a non-nil one means the client used the nested shape. Without this, a
+// nested PATCH of max_payment_date (or any schedule field not in a hardcoded
+// list) fell into the flat branch and was silently ignored.
+func hasNestedContractFields(req UpdateContractRequest) bool {
+	return req.Note != nil ||
+		req.PaymentTerm != nil ||
+		req.ReserveAmount != nil ||
+		req.DownPayment != nil ||
+		req.MaxPaymentDate != nil ||
+		req.BankName != nil ||
+		req.BankCreditStatus != nil
+}
+
 // @Summary Resend guest account setup email
 // @Description Regenerate the temporary password and resend the customer account setup email for a reservation (no auth).
 // @Tags Public Catalog
@@ -793,7 +797,7 @@ func (h *ContractHandler) Update(c *gin.Context) {
 	var nestedReq struct {
 		Contract UpdateContractRequest `json:"contract"`
 	}
-	if err := json.Unmarshal(bodyBytes, &nestedReq); err == nil && (nestedReq.Contract.Note != nil || nestedReq.Contract.PaymentTerm != nil || nestedReq.Contract.BankName != nil || nestedReq.Contract.BankCreditStatus != nil) {
+	if err := json.Unmarshal(bodyBytes, &nestedReq); err == nil && hasNestedContractFields(nestedReq.Contract) {
 		req = nestedReq.Contract
 	} else {
 		// 2. Try Flat Structure { ... }
@@ -805,11 +809,26 @@ func (h *ContractHandler) Update(c *gin.Context) {
 
 	// 1. Check for schedule-changing fields
 	status := contract.Status
-	isScheduleUpdate := req.PaymentTerm != nil || req.ReserveAmount != nil || req.DownPayment != nil || req.MaxPaymentDate != nil
+	financingType := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	isScheduleUpdate := req.PaymentTerm != nil || req.ReserveAmount != nil || req.DownPayment != nil
+	isDateUpdate := req.MaxPaymentDate != nil
 
 	if isScheduleUpdate {
 		if status != models.ContractStatusPending && status != models.ContractStatusRejected && status != models.ContractStatusSubmitted {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Solo se pueden editar plazos, reserva y pago inicial cuando el contrato está en estado pendiente, rechazado o enviado"})
+			return
+		}
+	}
+	if isDateUpdate && !isScheduleUpdate {
+		// The bank's payment date is not a plan change: it records when the
+		// balance becomes due, so it stays editable after approval. Cancelled
+		// contracts have nothing left to schedule.
+		if financingType != models.FinancingTypeBank && financingType != models.FinancingTypeCash {
+			c.JSON(http.StatusForbidden, gin.H{"error": "La fecha máxima de pago solo aplica a financiamiento bancario o de contado"})
+			return
+		}
+		if status == models.ContractStatusCancelled {
+			c.JSON(http.StatusForbidden, gin.H{"error": "No se puede cambiar la fecha de un contrato cancelado"})
 			return
 		}
 	}
@@ -883,6 +902,20 @@ func (h *ContractHandler) Update(c *gin.Context) {
 		}
 	}
 
+	// An approved bank/cash contract gets its pending balance payment
+	// rescheduled through the dedicated path; other states keep the plain
+	// update (the schedule is generated at approval with the new date).
+	if isDateUpdate && !isScheduleUpdate &&
+		(status == models.ContractStatusApproved || status == models.ContractStatusSigned || status == models.ContractStatusClosed) {
+		updated, err := h.contractService.UpdatePaymentDate(c.Request.Context(), contract.ID, *contract.MaxPaymentDate)
+		if err != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"contract": updated.ToResponse(), "message": "Fecha de pago actualizada"})
+		return
+	}
+
 	if isScheduleUpdate {
 		if err := services.ValidateContractPricing(contract); err != nil {
 			if writePricingError(c, err) {
@@ -901,9 +934,28 @@ func (h *ContractHandler) Update(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"contract": contract.ToResponse(), "message": "Contrato actualizado"})
 }
 
-// @Summary Approve Contract
-// @Description Approve a pending contract (Admin)
+// @Summary Repair Contract Schedule
+// @Description Regenerate the missing payments of an approved contract whose schedule was never generated (Admin). Existing payments are kept; a bank contract without a date gets the provisional policy date.
 // @Tags Contracts
+// @Produce json
+// @Param contract_id path int true "Contract ID"
+// @Param project_id path int true "Project ID"
+// @Param lot_id path int true "Lot ID"
+// @Success 200 {object} models.ContractResponse
+// @Security BearerAuth
+// @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/schedule/repair [post]
+func (h *ContractHandler) RepairSchedule(c *gin.Context) {
+	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
+	contract, err := h.contractService.RepairSchedule(c.Request.Context(), uint(id))
+	if err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"contract": contract.ToResponse(), "message": "Calendario regenerado"})
+}
+
+// @Summary Approve Contract
+// @Description Approve a pending contract (Admin)// @Tags Contracts
 // @Accept json
 // @Produce json
 // @Param contract_id path int true "Contract ID"

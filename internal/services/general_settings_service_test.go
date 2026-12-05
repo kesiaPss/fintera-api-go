@@ -323,6 +323,10 @@ func TestValidatePolicyFields(t *testing.T) {
 			s.PaymentTermMin = 30
 			s.PaymentTermMax = 24
 		}, ErrInvalidPaymentTermRange},
+		{"bank window zero", func(s *models.GeneralSettings) { s.BankPaymentDueMonths = 0 }, ErrInvalidPaymentWindow},
+		{"bank window too long", func(s *models.GeneralSettings) { s.BankPaymentDueMonths = 101 }, ErrInvalidPaymentWindow},
+		{"cash months above the ceiling", func(s *models.GeneralSettings) { s.CashPaymentDueMonths = 101 }, ErrInvalidCashPaymentWindow},
+		{"cash months below one", func(s *models.GeneralSettings) { s.CashPaymentDueMonths = 0 }, ErrInvalidCashPaymentWindow},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -344,6 +348,21 @@ func TestValidatePolicyFields(t *testing.T) {
 	valid.DownPaymentDueDaysWithReservation = 3
 	if err := validateGeneralSettings(valid); err != nil {
 		t.Errorf("equal windows rejected: %v", err)
+	}
+
+	// The bank window stands on its own: it may be shorter than the prima
+	// windows because the schedule floors it at the prima date, not here.
+	bankWindow := models.DefaultGeneralSettings()
+	bankWindow.BankPaymentDueMonths = 6
+	if err := validateGeneralSettings(bankWindow); err != nil {
+		t.Errorf("bank window of 6 months rejected: %v", err)
+	}
+
+	// The cash window accepts any admin-chosen value inside 1-100.
+	cashWindow := models.DefaultGeneralSettings()
+	cashWindow.CashPaymentDueMonths = 24
+	if err := validateGeneralSettings(cashWindow); err != nil {
+		t.Errorf("cash window of 24 months rejected: %v", err)
 	}
 }
 
@@ -473,6 +492,8 @@ func withPolicyDefaults(s models.GeneralSettings) *models.GeneralSettings {
 	s.ReservationDueDays = def.ReservationDueDays
 	s.DownPaymentDueDays = def.DownPaymentDueDays
 	s.DownPaymentDueDaysWithReservation = def.DownPaymentDueDaysWithReservation
+	s.BankPaymentDueMonths = def.BankPaymentDueMonths
+	s.CashPaymentDueMonths = def.CashPaymentDueMonths
 	s.DownPaymentMinPercent = def.DownPaymentMinPercent
 	s.DownPaymentMaxPercent = def.DownPaymentMaxPercent
 	s.PaymentTermMin = def.PaymentTermMin

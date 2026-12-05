@@ -366,6 +366,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/approve", h.Contract.Approve)
 				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/reject", h.Contract.Reject)
 				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/cancel", h.Contract.Cancel)
+				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/schedule/repair", h.Contract.RepairSchedule)
 				admin.PATCH("/contracts/:guid/commission/pay", h.Contract.PayCommission)
 				admin.GET("/contracts/:guid/commission/payout-preview", h.Contract.PreviewCommissionPayout)
 				admin.GET("/contracts/:guid/assignments", h.Contract.Assignments)

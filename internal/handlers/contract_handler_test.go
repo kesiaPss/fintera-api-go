@@ -170,6 +170,7 @@ type paymentRepoStub struct {
 	deleted           []uint
 	deletedByContract []uint
 	updatedStatuses   []paymentStatusUpdate
+	updated           []*models.Payment
 	err               error
 }
 
@@ -189,7 +190,10 @@ func (s *paymentRepoStub) Create(_ context.Context, payment *models.Payment) err
 	return s.err
 }
 
-func (s *paymentRepoStub) Update(context.Context, *models.Payment) error { return s.err }
+func (s *paymentRepoStub) Update(_ context.Context, payment *models.Payment) error {
+	s.updated = append(s.updated, payment)
+	return s.err
+}
 
 func (s *paymentRepoStub) Delete(_ context.Context, id uint) error {
 	s.deleted = append(s.deleted, id)
@@ -738,6 +742,68 @@ func TestContractHandler_Update(t *testing.T) {
 
 		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 		assert.Empty(t, contractRepo.updated)
+	})
+
+	// The admin portal PATCHes the bank date with the nested shape; before the
+	// nested detection included max_payment_date the request was silently
+	// ignored with a 200.
+	t.Run("nested max payment date reschedules an approved bank contract", func(t *testing.T) {
+		handler, contractRepo, paymentRepo, _, _, _ := newContractHandlerForTest(t)
+		amount, down, reserve := 300000.0, 90000.0, 45000.0
+		old := time.Now().AddDate(0, 0, 21)
+		contractRepo.byID = &models.Contract{
+			ID:             7,
+			Status:         models.ContractStatusApproved,
+			FinancingType:  models.FinancingTypeBank,
+			Amount:         &amount,
+			DownPayment:    &down,
+			ReserveAmount:  &reserve,
+			MaxPaymentDate: &old,
+		}
+		paymentRepo.byContract = []models.Payment{
+			{ID: 11, ContractID: 7, PaymentType: models.PaymentTypeFull, Status: models.PaymentStatusPending, Amount: 210000, DueDate: old},
+		}
+
+		c, w := contractTestContext(http.MethodPatch, `{"contract":{"max_payment_date":"2099-02-28"}}`, params, 1, "admin")
+		handler.Update(c)
+
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Len(t, contractRepo.updated, 1)
+		if updated := contractRepo.updated[0]; updated.MaxPaymentDate == nil ||
+			updated.MaxPaymentDate.Format("2006-01-02") != "2099-02-28" {
+			t.Fatalf("contract max_payment_date = %+v, want 2099-02-28", updated.MaxPaymentDate)
+		}
+		// Only the pending full payment moves; other payments keep their dates.
+		if assert.Len(t, paymentRepo.updated, 1) {
+			assert.Equal(t, uint(11), paymentRepo.updated[0].ID)
+			assert.Equal(t, "2099-02-28", paymentRepo.updated[0].DueDate.Format("2006-01-02"))
+		}
+	})
+
+	// Flat bodies keep working: the earlier behavior is preserved.
+	t.Run("flat max payment date reschedules too", func(t *testing.T) {
+		handler, contractRepo, paymentRepo, _, _, _ := newContractHandlerForTest(t)
+		amount, down, reserve := 300000.0, 90000.0, 45000.0
+		old := time.Now().AddDate(0, 0, 21)
+		contractRepo.byID = &models.Contract{
+			ID:             7,
+			Status:         models.ContractStatusApproved,
+			FinancingType:  models.FinancingTypeBank,
+			Amount:         &amount,
+			DownPayment:    &down,
+			ReserveAmount:  &reserve,
+			MaxPaymentDate: &old,
+		}
+		paymentRepo.byContract = []models.Payment{
+			{ID: 11, ContractID: 7, PaymentType: models.PaymentTypeFull, Status: models.PaymentStatusPending, Amount: 210000, DueDate: old},
+		}
+
+		c, w := contractTestContext(http.MethodPatch, `{"max_payment_date":"2099-02-28"}`, params, 1, "admin")
+		handler.Update(c)
+
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Len(t, contractRepo.updated, 1)
+		assert.Len(t, paymentRepo.updated, 1)
 	})
 
 	t.Run("bank fields applied and cleared", func(t *testing.T) {

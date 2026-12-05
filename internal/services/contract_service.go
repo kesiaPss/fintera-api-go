@@ -724,6 +724,105 @@ func (s *ContractService) Update(ctx context.Context, contract *models.Contract)
 	return s.repo.Update(ctx, contract)
 }
 
+// UpdatePaymentDate sets a bank or cash contract's max_payment_date and moves
+// only the pending full-balance payment to it. Payments already submitted,
+// approved or paid keep their dates: the field records when the balance is
+// due, and the bank's confirmation only reprograms what is still pending.
+// It returns the reloaded contract.
+func (s *ContractService) UpdatePaymentDate(ctx context.Context, id uint, date time.Time) (*models.Contract, error) {
+	contract, err := s.repo.FindByIDWithDetails(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	if ft != models.FinancingTypeBank && ft != models.FinancingTypeCash {
+		return nil, errors.New("la fecha de pago solo aplica a financiamiento bancario o de contado")
+	}
+	day := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
+	today := models.BusinessNow().Truncate(24 * time.Hour)
+	if day.Before(today) {
+		return nil, errors.New("la fecha máxima de pago no puede ser anterior a hoy")
+	}
+
+	contract.MaxPaymentDate = &day
+	if err := s.repo.Update(ctx, contract); err != nil {
+		return nil, err
+	}
+
+	payments, err := s.paymentRepo.FindByContract(ctx, contract.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range payments {
+		payment := payments[i]
+		if payment.PaymentType != models.PaymentTypeFull || payment.Status != models.PaymentStatusPending {
+			continue
+		}
+		payment.DueDate = day
+		if err := s.paymentRepo.Update(ctx, &payment); err != nil {
+			return nil, fmt.Errorf("failed to reschedule the balance payment: %w", err)
+		}
+	}
+
+	return s.repo.FindByIDWithDetails(ctx, contract.ID)
+}
+
+// RepairSchedule regenerates the missing payments of an approved contract
+// whose schedule was never generated (or was left incomplete by a failed
+// approval). Existing payments are kept: the reservation payment created at
+// reservation time and any pending or settled payment of the same type are
+// never duplicated. It returns the reloaded contract.
+func (s *ContractService) RepairSchedule(ctx context.Context, id uint) (*models.Contract, error) {
+	contract, err := s.repo.FindByIDWithDetails(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	status := strings.ToLower(strings.TrimSpace(contract.Status))
+	if status != models.ContractStatusApproved && status != models.ContractStatusSigned {
+		return nil, errors.New("solo se puede reparar el calendario de un contrato aprobado")
+	}
+	if contract.Amount == nil || contract.ReserveAmount == nil || contract.DownPayment == nil {
+		return nil, errors.New("el contrato no tiene los montos necesarios para generar el calendario")
+	}
+
+	// A bank contract without a date still needs one to schedule its balance.
+	if ResolveBankPaymentDate(contract, models.BusinessNow()) {
+		if err := s.repo.Update(ctx, contract); err != nil {
+			return nil, err
+		}
+	}
+
+	payments, err := s.paymentSchedule.GenerateSchedule(ctx, contract)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate payment schedule: %w", err)
+	}
+
+	existing, err := s.paymentRepo.FindByContract(ctx, contract.ID)
+	if err != nil {
+		return nil, err
+	}
+	hasType := make(map[string]bool, len(existing))
+	for i := range existing {
+		hasType[existing[i].PaymentType] = true
+	}
+
+	for i := range payments {
+		payment := payments[i]
+		if payment.PaymentType == models.PaymentTypeReservation && hasType[models.PaymentTypeReservation] {
+			continue
+		}
+		// Installments repeat: skip the type only for one-off rows.
+		if payment.PaymentType != models.PaymentTypeInstallment && hasType[payment.PaymentType] {
+			continue
+		}
+		if err := s.paymentRepo.Create(ctx, &payment); err != nil {
+			return nil, fmt.Errorf("failed to create payment: %w", err)
+		}
+	}
+
+	return s.repo.FindByIDWithDetails(ctx, contract.ID)
+}
+
 func (s *ContractService) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
 	return s.userRepo.FindByEmail(ctx, email)
 }
@@ -797,16 +896,21 @@ func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contrac
 		return nil, err
 	}
 
-	// Use FSM to validate and transition state
-	fsm := statemachine.NewContractFSM(contract)
-	if err := fsm.Approve(ctx); err != nil {
-		return nil, fmt.Errorf("cannot approve contract: %w", err)
+	// Validate the transition without mutating the contract yet: a schedule
+	// failure below must leave both the database and this snapshot pending.
+	if !contract.MayApprove() {
+		return nil, fmt.Errorf("cannot approve contract: contract cannot be approved in current state: %s", contract.Status)
 	}
 
 	// Set approval timestamp
 	now := time.Now()
 	contract.ApprovedAt = &now
 	contract.Active = true
+
+	// A bank contract without a confirmed payment date gets a provisional one
+	// so the schedule can be generated; it is persisted below and stays
+	// editable once the bank confirms.
+	ResolveBankPaymentDate(contract, models.BusinessNow())
 
 	// Freeze the commission at approval: seller exception -> project rate ->
 	// global default (or the unassigned rate). The accrual date is the approval
@@ -820,6 +924,20 @@ func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contrac
 		contract.CommissionOrigin = models.CommissionOriginForAssignment(contract.AssignmentOrigin)
 		date := dateOnly(now)
 		contract.CommissionAccrualDate = &date
+	}
+
+	// Generate the payment schedule before anything is written: a failure here
+	// must not leave an approved contract without payments, which the state
+	// machine would refuse to approve again.
+	payments, err := s.paymentSchedule.GenerateSchedule(ctx, contract)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate payment schedule: %w", err)
+	}
+
+	// Use FSM to validate and transition state
+	fsm := statemachine.NewContractFSM(contract)
+	if err := fsm.Approve(ctx); err != nil {
+		return nil, fmt.Errorf("cannot approve contract: %w", err)
 	}
 
 	// Update contract
@@ -839,12 +957,6 @@ func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contrac
 		if err := s.ledgerRepo.Create(ctx, initialEntry); err != nil {
 			return nil, fmt.Errorf("failed to create initial ledger entry: %w", err)
 		}
-	}
-
-	// Generate payment schedule
-	payments, err := s.paymentSchedule.GenerateSchedule(ctx, contract)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate payment schedule: %w", err)
 	}
 
 	// Keep the reservation payment created at contract creation instead of

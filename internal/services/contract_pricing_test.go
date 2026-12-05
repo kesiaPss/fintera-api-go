@@ -102,12 +102,36 @@ func TestValidateContractPricing(t *testing.T) {
 			wantCode: PricingErrPaymentTermOutOfRange,
 		},
 		{
-			name:     "bank financing is not prima-priced",
+			name:     "bank financing without a prima keeps the legacy rules",
 			contract: pricingContract(models.FinancingTypeBank, 100000, 0, 1000, 0),
 		},
 		{
-			name:     "cash financing is not prima-priced",
+			name:     "bank financing validates a declared prima",
+			contract: pricingContract(models.FinancingTypeBank, 100000, 80000, 40000, 0),
+		},
+		{
+			name:     "bank prima below the minimum percent",
+			contract: pricingContract(models.FinancingTypeBank, 100000, 19999, 10000, 0),
+			wantCode: PricingErrDownPaymentBelowMinimum,
+		},
+		{
+			name:     "bank reserve below the share of the prima",
+			contract: pricingContract(models.FinancingTypeBank, 100000, 40000, 19999, 0),
+			wantCode: PricingErrReserveBelowMinPercent,
+		},
+		{
+			name:     "cash reserve below the derived prima share",
 			contract: pricingContract(models.FinancingTypeCash, 100000, 0, 1000, 0),
+			wantCode: PricingErrReserveBelowMinPercent,
+		},
+		{
+			name:     "cash reserve inside the derived range",
+			contract: pricingContract(models.FinancingTypeCash, 100000, 0, 10000, 0),
+		},
+		{
+			name:     "cash reserve above the derived prima",
+			contract: pricingContract(models.FinancingTypeCash, 100000, 0, 20001, 0),
+			wantCode: PricingErrReserveAboveDownPayment,
 		},
 	}
 	for _, tc := range cases {

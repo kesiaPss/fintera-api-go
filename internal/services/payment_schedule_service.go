@@ -38,7 +38,8 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 	policy := models.SettingsPolicySnapshot()
 	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
 
-	// Bank/Cash: schedule = 1) reservation, 2) rest of amount due by max_payment_date
+	// Bank/Cash: schedule = 1) reservation, 2) prima balance (bank only),
+	// 3) rest of the amount due by max_payment_date
 	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
 		if contract.MaxPaymentDate == nil {
 			return nil, fmt.Errorf("max_payment_date is required for bank or cash financing")
@@ -56,8 +57,27 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 			}
 			payments = append(payments, reservationPayment)
 		}
-		// 2. Rest of amount due by max_payment_date
+		// 2. Cash contracts with a prima follow the same structure as bank: the
+		// reserve is an advance on it, so only the difference is due at
+		// signing. Legacy cash contracts without a prima charge the whole
+		// amount minus the reserve in the balance payment.
 		remainingAmount := *contract.Amount - *contract.ReserveAmount
+		if *contract.DownPayment > 0 {
+			primaBalance := *contract.DownPayment - *contract.ReserveAmount
+			if primaBalance > 0 {
+				downPayment := models.Payment{
+					ContractID:  contract.ID,
+					Amount:      primaBalance,
+					DueDate:     now.AddDate(0, 0, policy.DownPaymentDueDaysWithReservation),
+					Status:      models.PaymentStatusPending,
+					PaymentType: models.PaymentTypeDownPayment,
+					Description: stringPtr("Pago Inicial"),
+				}
+				payments = append(payments, downPayment)
+			}
+			remainingAmount = *contract.Amount - *contract.DownPayment
+		}
+		// 3. Rest of the amount due by max_payment_date
 		if remainingAmount > 0 {
 			balancePayment := models.Payment{
 				ContractID:  contract.ID,
@@ -202,9 +222,33 @@ func (s *PaymentScheduleService) Preview(ctx context.Context, contract *models.C
 		FinancingType: ft,
 		Term:          contract.PaymentTerm,
 	}
-	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
-		summary.Financed = price - reserve
-	} else {
+	switch ft {
+	case models.FinancingTypeBank:
+		// A bank contract with a prima amortizes the rest through the bank's
+		// single disbursement; without one (legacy contracts) the reserve is
+		// the only advance and the balance covers the rest.
+		if downPayment > 0 {
+			summary.Financed = price - downPayment
+			summary.PrimaBalance = downPayment - reserve
+			if summary.PrimaBalance < 0 {
+				summary.PrimaBalance = 0
+			}
+		} else {
+			summary.Financed = price - reserve
+		}
+	case models.FinancingTypeCash:
+		// Cash mirrors the bank plan once it declares a prima; legacy cash
+		// contracts keep the reserve-only breakdown.
+		if downPayment > 0 {
+			summary.Financed = price - downPayment
+			summary.PrimaBalance = downPayment - reserve
+			if summary.PrimaBalance < 0 {
+				summary.PrimaBalance = 0
+			}
+		} else {
+			summary.Financed = price - reserve
+		}
+	default:
 		summary.Financed = price - downPayment
 		summary.PrimaBalance = downPayment - reserve
 		if summary.PrimaBalance < 0 {
@@ -228,4 +272,52 @@ func (s *PaymentScheduleService) Preview(ctx context.Context, contract *models.C
 // stringPtr returns a pointer to a string
 func stringPtr(s string) *string {
 	return &s
+}
+
+// ProvisionalBankDate returns the date a bank contract without a confirmed
+// bank payment date uses for its balance payment: the configured bank window
+// in months (default 4), never earlier than the prima-balance window, so the
+// schedule stays concrete while the bank confirms.
+func ProvisionalBankDate(now time.Time) time.Time {
+	policy := models.SettingsPolicySnapshot()
+	months := policy.BankPaymentDueMonths
+	if months <= 0 {
+		// Legacy policy snapshots: the day-based window was 90/120 days.
+		months = models.DefaultBankPaymentDueMonths
+	}
+	primaWindow := now.AddDate(0, 0, policy.DownPaymentDueDaysWithReservation)
+	provisional := addMonthsClamped(now, months)
+	if provisional.Before(primaWindow) {
+		return primaWindow
+	}
+	return provisional
+}
+
+// addMonthsClamped adds calendar months while keeping the day inside the
+// target month (Jan 31 + 1 month = Feb 28), matching the portals' date math.
+func addMonthsClamped(t time.Time, months int) time.Time {
+	year, month, day := t.Date()
+	target := time.Date(year, month+time.Month(months), 1, 0, 0, 0, 0, t.Location())
+	lastDay := time.Date(target.Year(), target.Month()+1, 0, 0, 0, 0, 0, t.Location()).Day()
+	if day > lastDay {
+		day = lastDay
+	}
+	return time.Date(target.Year(), target.Month(), day, 0, 0, 0, 0, t.Location())
+}
+
+// ResolveBankPaymentDate fills a bank contract's missing payment date with the
+// provisional policy date and reports whether the contract changed, so the
+// caller can persist it. It is a no-op for cash contracts (the date is
+// required at creation) and for bank contracts that already carry a date.
+func ResolveBankPaymentDate(contract *models.Contract, now time.Time) bool {
+	if contract == nil || contract.MaxPaymentDate != nil {
+		return false
+	}
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	if ft != models.FinancingTypeBank {
+		return false
+	}
+	provisional := ProvisionalBankDate(now)
+	contract.MaxPaymentDate = &provisional
+	return true
 }

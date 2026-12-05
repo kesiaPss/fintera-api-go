@@ -4163,15 +4163,12 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Approve a pending contract (Admin)",
+                "description": "Approve a pending contract (Admin)// @Tags Contracts",
                 "consumes": [
                     "application/json"
                 ],
                 "produces": [
                     "application/json"
-                ],
-                "tags": [
-                    "Contracts"
                 ],
                 "summary": "Approve Contract",
                 "parameters": [
@@ -4742,6 +4739,54 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/handlers.RejectContractRequest"
                         }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.ContractResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/schedule/repair": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Regenerate the missing payments of an approved contract whose schedule was never generated (Admin). Existing payments are kept; a bank contract without a date gets the provisional policy date.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contracts"
+                ],
+                "summary": "Repair Contract Schedule",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Contract ID",
+                        "name": "contract_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Lot ID",
+                        "name": "lot_id",
+                        "in": "path",
+                        "required": true
                     }
                 ],
                 "responses": {
@@ -8201,6 +8246,12 @@ const docTemplate = `{
         "handlers.generalSettingsUpdateRequest": {
             "type": "object",
             "properties": {
+                "bank_payment_due_months": {
+                    "type": "integer"
+                },
+                "cash_payment_due_months": {
+                    "type": "integer"
+                },
                 "default_currency": {
                     "type": "string"
                 },
