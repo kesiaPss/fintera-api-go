@@ -1,7 +1,11 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sjperalta/fintera-api/internal/middleware"
@@ -30,8 +34,40 @@ func (h *BrandingHandler) Show(c *gin.Context) {
 		return
 	}
 
-	c.Header("Cache-Control", "public, max-age=60")
-	c.JSON(http.StatusOK, gin.H{"branding": branding.ToResponse()})
+	payload, err := json.Marshal(gin.H{"branding": branding.ToResponse()})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error al obtener la configuración de marca"})
+		return
+	}
+
+	etag := fmt.Sprintf(`"%x"`, sha256.Sum256(payload))
+	c.Header("Cache-Control", "public, max-age=300, stale-while-revalidate=86400")
+	c.Header("ETag", etag)
+
+	if etagMatches(c.GetHeader("If-None-Match"), etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+
+	c.Data(http.StatusOK, "application/json; charset=utf-8", payload)
+}
+
+// etagMatches reports whether an If-None-Match header accepts the given ETag.
+// It supports `*`, comma-separated lists, and weak validators.
+func etagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" {
+			return true
+		}
+		if strings.TrimPrefix(candidate, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // @Summary Update Branding
@@ -52,7 +88,15 @@ func (h *BrandingHandler) Update(c *gin.Context) {
 		return
 	}
 
-	branding, err := h.brandingService.UpdateName(c.Request.Context(), payload.AppName, middleware.GetUserID(c))
+	branding, err := h.brandingService.Update(c.Request.Context(), services.BrandingUpdate{
+		AppName:            payload.AppName,
+		ThemePrimary:       payload.ThemePrimary,
+		ThemeSecondary:     payload.ThemeSecondary,
+		ThemeAccent:        payload.ThemeAccent,
+		ThemePrimaryDark:   payload.ThemePrimaryDark,
+		ThemeSecondaryDark: payload.ThemeSecondaryDark,
+		ThemeAccentDark:    payload.ThemeAccentDark,
+	}, middleware.GetUserID(c))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -62,7 +106,13 @@ func (h *BrandingHandler) Update(c *gin.Context) {
 }
 
 type brandingUpdateRequest struct {
-	AppName string `json:"app_name"`
+	AppName            *string `json:"app_name"`
+	ThemePrimary       *string `json:"theme_primary"`
+	ThemeSecondary     *string `json:"theme_secondary"`
+	ThemeAccent        *string `json:"theme_accent"`
+	ThemePrimaryDark   *string `json:"theme_primary_dark"`
+	ThemeSecondaryDark *string `json:"theme_secondary_dark"`
+	ThemeAccentDark    *string `json:"theme_accent_dark"`
 }
 
 // @Summary Upload Branding Logo

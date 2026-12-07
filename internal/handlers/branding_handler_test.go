@@ -231,3 +231,83 @@ func TestBrandingDeleteLogo(t *testing.T) {
 func testStrPtr(s string) *string {
 	return &s
 }
+
+func TestBrandingUpdatePaletteOnly(t *testing.T) {
+	repo := &stubBrandingRepo{row: &models.Branding{AppName: "Acme"}}
+	svc := brandingTestService(repo, &stubBrandingStorage{})
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/branding", strings.NewReader(`{"branding": {"theme_primary": "#22c55e", "theme_secondary": "#16A34A", "theme_accent": "#2563EB"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	brandingTestRouter("admin", svc).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if repo.row == nil || repo.row.AppName != "Acme" {
+		t.Error("expected name to be preserved")
+	}
+	if repo.row.ThemePrimary == nil || *repo.row.ThemePrimary != "#22C55E" {
+		t.Errorf("expected normalized primary, got %v", repo.row.ThemePrimary)
+	}
+}
+
+func TestBrandingUpdateRejectsInvalidColor(t *testing.T) {
+	repo := &stubBrandingRepo{}
+	svc := brandingTestService(repo, &stubBrandingStorage{})
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/branding", strings.NewReader(`{"branding": {"theme_primary": "not-a-color"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	brandingTestRouter("admin", svc).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if repo.row != nil {
+		t.Error("expected no persisted row after invalid color")
+	}
+}
+
+func TestBrandingShowETagNotModified(t *testing.T) {
+	repo := &stubBrandingRepo{row: &models.Branding{AppName: "Acme"}}
+	svc := brandingTestService(repo, &stubBrandingStorage{})
+	router := brandingTestRouter("user", svc)
+
+	first := httptest.NewRecorder()
+	router.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/api/v1/branding", nil))
+	if first.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", first.Code)
+	}
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected an ETag header")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/branding", nil)
+	req.Header.Set("If-None-Match", etag)
+	second := httptest.NewRecorder()
+	router.ServeHTTP(second, req)
+
+	if second.Code != http.StatusNotModified {
+		t.Fatalf("expected 304, got %d", second.Code)
+	}
+	if second.Body.Len() != 0 {
+		t.Errorf("expected empty 304 body, got %q", second.Body.String())
+	}
+	if second.Header().Get("ETag") != etag {
+		t.Error("expected the same ETag on 304")
+	}
+}
+
+func TestBrandingShowCacheHeaders(t *testing.T) {
+	svc := brandingTestService(&stubBrandingRepo{}, &stubBrandingStorage{})
+
+	rec := httptest.NewRecorder()
+	brandingTestRouter("user", svc).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/branding", nil))
+
+	cache := rec.Header().Get("Cache-Control")
+	if !strings.Contains(cache, "public") || !strings.Contains(cache, "max-age=300") || !strings.Contains(cache, "stale-while-revalidate") {
+		t.Errorf("unexpected Cache-Control: %q", cache)
+	}
+}
