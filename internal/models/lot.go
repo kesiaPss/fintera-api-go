@@ -58,10 +58,28 @@ const (
 	LotStatusActive    = "active"
 )
 
-// Area calculates the lot area
+// effectiveUnit resolves the unit used for area conversions. Lots persist
+// their own measurement unit in every create and update path; legacy rows
+// without a unit are treated as m2, which keeps their historical behavior.
+func (l *Lot) effectiveUnit() string {
+	return ResolveMeasurementUnit(l.MeasurementUnit, "")
+}
+
+// Area returns the lot area expressed in the lot's measurement unit: the
+// override area when set (it is stored in the unit), otherwise the metric
+// dimensions converted from square meters.
 func (l *Lot) Area() float64 {
 	if l.OverrideArea != nil && *l.OverrideArea > 0 {
 		return *l.OverrideArea
+	}
+	return ConvertArea(l.Length*l.Width, MeasurementUnitM2, l.effectiveUnit())
+}
+
+// AreaM2 returns the lot area in square meters: the metric dimensions, or
+// the override area converted back from the lot's unit.
+func (l *Lot) AreaM2() float64 {
+	if l.OverrideArea != nil && *l.OverrideArea > 0 {
+		return ConvertArea(*l.OverrideArea, l.effectiveUnit(), MeasurementUnitM2)
 	}
 	return l.Length * l.Width
 }

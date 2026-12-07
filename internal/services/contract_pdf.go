@@ -478,7 +478,7 @@ func (s *ReportService) prepareContractPDFData(ctx context.Context, contract *mo
 		property.LotAddress = firstNonEmpty(pointerValue(contract.Lot.Address), "—")
 		property.Registration = firstNonEmpty(pointerValue(contract.Lot.RegistrationNumber), "—")
 		property.MeasurementUnit = models.ResolveMeasurementUnit(contract.Lot.MeasurementUnit, contract.Lot.Project.MeasurementUnit)
-		property.AreaM2 = fmt.Sprintf("%.2f", contract.Lot.Area())
+		property.AreaM2 = fmt.Sprintf("%.2f", contract.Lot.AreaM2())
 		property.Area = fmt.Sprintf("%.2f %s", contract.Lot.Area(), property.MeasurementUnit)
 		if contract.Lot.Length > 0 && contract.Lot.Width > 0 {
 			property.Dimensions = fmt.Sprintf("%.2f m × %.2f m", contract.Lot.Width, contract.Lot.Length)
