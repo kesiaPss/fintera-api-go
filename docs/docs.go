@@ -2739,6 +2739,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Filter pending overdue payments by age bucket (30, 60 or 90)",
+                        "name": "overdue_bucket",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Search by applicant name, email, phone, identity, payment description, lot, project, or contract id/guid",
                         "name": "search_term",
                         "in": "query"
