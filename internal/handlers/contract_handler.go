@@ -286,6 +286,20 @@ func reservationAssignmentInput(role string, creatorID uint, origin string, sell
 	return models.AssignmentOriginManual, &self, true
 }
 
+// contractStoredPaymentTerm returns the payment_term a contract stores.
+//
+// Bank and cash contracts never pay monthly installments: the wizards still
+// send the direct-financing term for every modality, so it is discarded here —
+// storing it would make the documents report a plazo the contract does not
+// have. Their balance months live in max_payment_date.
+func contractStoredPaymentTerm(financingType string, paymentTerm int) int {
+	ft := strings.TrimSpace(strings.ToLower(financingType))
+	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
+		return 0
+	}
+	return paymentTerm
+}
+
 func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 	creatorID := middleware.GetUserID(c)
 
@@ -307,8 +321,11 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 	}
 
 	// 3. Extract Contract Fields
-	paymentTerm, _ := strconv.Atoi(c.Request.FormValue("contract[payment_term]"))
 	financingType := strings.TrimSpace(strings.ToLower(c.Request.FormValue("contract[financing_type]")))
+	// The wizards send the direct-financing term for every modality; bank and
+	// cash never store it (see contractStoredPaymentTerm).
+	rawPaymentTerm, _ := strconv.Atoi(c.Request.FormValue("contract[payment_term]"))
+	paymentTerm := contractStoredPaymentTerm(financingType, rawPaymentTerm)
 	reserveAmount, _ := strconv.ParseFloat(c.Request.FormValue("contract[reserve_amount]"), 64)
 	downPayment, _ := strconv.ParseFloat(c.Request.FormValue("contract[down_payment]"), 64)
 	// Every modality prices the reservation as a share of the prima, which
@@ -834,11 +851,18 @@ func (h *ContractHandler) Update(c *gin.Context) {
 	}
 
 	if req.PaymentTerm != nil {
-		if *req.PaymentTerm < 1 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "El plazo de pago debe ser al menos 1"})
-			return
+		if financingType == models.FinancingTypeBank || financingType == models.FinancingTypeCash {
+			// The wizards send the direct-financing term for every modality;
+			// bank and cash have no installment term, so it is ignored and the
+			// stored value stays zero.
+			contract.PaymentTerm = 0
+		} else {
+			if *req.PaymentTerm < 1 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "El plazo de pago debe ser al menos 1"})
+				return
+			}
+			contract.PaymentTerm = *req.PaymentTerm
 		}
-		contract.PaymentTerm = *req.PaymentTerm
 	}
 	if req.ReserveAmount != nil {
 		if *req.ReserveAmount < 0 {

@@ -822,7 +822,7 @@ func (s *ReportService) buildBalanceContractData(
 		MonthlyPayment:  s.formatMoneyCurrency(contract.Currency, monthly),
 		TotalPaid:       s.formatMoneyCurrency(contract.Currency, totalPaid),
 		Balance:         s.formatMoneyCurrency(contract.Currency, balance),
-		PaymentTerm:     fmt.Sprintf("%d meses", contract.PaymentTerm),
+		PaymentTerm:     pdfPaymentTermLabel(contract),
 		StartDate:       formatOptionalDate(s, startDate),
 		EndDate:         formatOptionalDate(s, endDate),
 		ApprovedAt:      approvedAt,

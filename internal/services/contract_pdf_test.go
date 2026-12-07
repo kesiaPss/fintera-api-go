@@ -250,6 +250,132 @@ func TestBuildContractPDFHandlesEmptyContract(t *testing.T) {
 	assert.Greater(t, buf.Len(), 1024)
 }
 
+func TestPrepareContractPDFDataBankWithMaxPaymentDate(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	contract := contractPDFTestContract()
+	contract.FinancingType = models.FinancingTypeBank
+	contract.PaymentTerm = 0
+	createdAt := time.Date(2026, 3, 15, 16, 0, 0, 0, time.UTC)
+	contract.CreatedAt = createdAt
+	maxPayment := createdAt.AddDate(0, 8, 0)
+	contract.MaxPaymentDate = &maxPayment
+	bankName := "Banco Atlántida"
+	creditStatus := models.BankCreditStatusPreQualified
+	contract.BankName = &bankName
+	contract.BankCreditStatus = &creditStatus
+
+	data := service.prepareContractPDFData(context.Background(), contract)
+
+	// The term is derived from the real payment date so the number matches the
+	// date printed in the clauses.
+	assert.Equal(t, "8 meses", data.Financial.PaymentTerm)
+	assert.True(t, data.Financial.IsBank)
+	assert.Equal(t, "Banco Atlántida", data.Financial.BankName)
+	assert.Equal(t, "Pre-calificado", data.Financial.BankCreditStatus)
+}
+
+func TestPrepareContractPDFDataBankIgnoresStoredTerm(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	contract := contractPDFTestContract()
+	contract.FinancingType = models.FinancingTypeBank
+	// Older wizards stored the direct-financing term on bank contracts; the
+	// document derives the real months from the payment date instead.
+	contract.PaymentTerm = 12
+	createdAt := time.Date(2026, 3, 15, 16, 0, 0, 0, time.UTC)
+	contract.CreatedAt = createdAt
+	maxPayment := createdAt.AddDate(0, 8, 0)
+	contract.MaxPaymentDate = &maxPayment
+
+	data := service.prepareContractPDFData(context.Background(), contract)
+
+	assert.Equal(t, "8 meses", data.Financial.PaymentTerm)
+}
+
+func TestPrepareContractPDFDataBankWithoutMaxPaymentDateUsesPolicy(t *testing.T) {
+	previous := models.SettingsPolicySnapshot()
+	policy := models.SettingsPolicySnapshot()
+	policy.BankPaymentDueMonths = 9
+	models.SetSettingsPolicy(policy)
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+
+	service := NewReportService(nil, nil, nil, nil)
+	contract := contractPDFTestContract()
+	contract.FinancingType = models.FinancingTypeBank
+	contract.PaymentTerm = 0
+	contract.CreatedAt = time.Date(2026, 3, 15, 16, 0, 0, 0, time.UTC)
+	contract.MaxPaymentDate = nil
+
+	data := service.prepareContractPDFData(context.Background(), contract)
+
+	assert.Equal(t, "9 meses", data.Financial.PaymentTerm)
+}
+
+func TestPrepareContractPDFDataCashUsesPaymentDate(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	contract := contractPDFTestContract()
+	contract.FinancingType = models.FinancingTypeCash
+	contract.PaymentTerm = 0
+	createdAt := time.Date(2026, 3, 15, 16, 0, 0, 0, time.UTC)
+	contract.CreatedAt = createdAt
+	maxPayment := createdAt.AddDate(0, 6, 0)
+	contract.MaxPaymentDate = &maxPayment
+
+	data := service.prepareContractPDFData(context.Background(), contract)
+
+	assert.Equal(t, "6 meses", data.Financial.PaymentTerm)
+	assert.False(t, data.Financial.IsBank)
+	assert.Equal(t, "", data.Financial.BankName)
+	assert.Equal(t, "", data.Financial.BankCreditStatus)
+}
+
+func TestPrepareContractPDFDataDirectWithoutTermKeepsDash(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	contract := contractPDFTestContract()
+	contract.FinancingType = models.FinancingTypeDirect
+	contract.PaymentTerm = 0
+
+	data := service.prepareContractPDFData(context.Background(), contract)
+
+	assert.Equal(t, "—", data.Financial.PaymentTerm)
+	assert.False(t, data.Financial.IsBank)
+	assert.Equal(t, "", data.Financial.BankName)
+	assert.Equal(t, "", data.Financial.BankCreditStatus)
+}
+
+func TestBankCreditStatusLabelMapping(t *testing.T) {
+	assert.Equal(t, "No iniciado", bankCreditStatusLabel(models.BankCreditStatusNotStarted))
+	assert.Equal(t, "Pre-calificado", bankCreditStatusLabel(models.BankCreditStatusPreQualified))
+	assert.Equal(t, "Pre-aprobado", bankCreditStatusLabel(models.BankCreditStatusPreApproved))
+	assert.Equal(t, "Aprobado", bankCreditStatusLabel(models.BankCreditStatusApproved))
+	assert.Equal(t, "—", bankCreditStatusLabel(""))
+	assert.Equal(t, "—", bankCreditStatusLabel("maybe"))
+}
+
+func TestBuildContractPDFRendersBankStats(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	contract := contractPDFTestContract()
+	contract.FinancingType = models.FinancingTypeBank
+	contract.PaymentTerm = 0
+	createdAt := time.Date(2026, 3, 15, 16, 0, 0, 0, time.UTC)
+	contract.CreatedAt = createdAt
+	maxPayment := createdAt.AddDate(0, 8, 0)
+	contract.MaxPaymentDate = &maxPayment
+	bankName := "Banco Atlántida"
+	creditStatus := models.BankCreditStatusPreQualified
+	contract.BankName = &bankName
+	contract.BankCreditStatus = &creditStatus
+
+	data := service.prepareContractPDFData(context.Background(), contract)
+	buf, err := buildContractPDF(data)
+	require.NoError(t, err)
+	require.NotNil(t, buf)
+
+	content := buf.Bytes()
+	assert.True(t, bytes.HasPrefix(content, []byte("%PDF-")))
+	assert.Greater(t, buf.Len(), 1024)
+	assert.GreaterOrEqual(t, reportPDFPageCount(content), 1)
+}
+
 func TestPrepareContractPDFDataMarksCreditBalance(t *testing.T) {
 	service := NewReportService(nil, nil, nil, nil)
 	contract := contractPDFTestContract()

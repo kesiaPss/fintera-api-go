@@ -39,6 +39,44 @@ func TestBuildBalancePDFEmptyStatement(t *testing.T) {
 	assert.Greater(t, buf.Len(), 1024)
 }
 
+func TestPrepareBalancePDFDataBankContractDerivesTerm(t *testing.T) {
+	service := NewReportService(nil, nil, nil, nil)
+	now := time.Date(2026, 11, 11, 15, 30, 0, 0, time.UTC)
+	contract := balanceTestContract()
+	contract.FinancingType = models.FinancingTypeBank
+	contract.PaymentTerm = 0
+	createdAt := time.Date(2026, 3, 11, 16, 0, 0, 0, time.UTC)
+	contract.CreatedAt = createdAt
+	maxPayment := createdAt.AddDate(0, 5, 0)
+	contract.MaxPaymentDate = &maxPayment
+
+	data := service.prepareBalancePDFData(balanceTestUser(), []*models.Contract{contract}, now)
+
+	require.Len(t, data.Contracts, 1)
+	assert.Equal(t, "5 meses", data.Contracts[0].PaymentTerm)
+}
+
+func TestPrepareBalancePDFDataBankPendingUsesPolicyTerm(t *testing.T) {
+	previous := models.SettingsPolicySnapshot()
+	policy := models.SettingsPolicySnapshot()
+	policy.BankPaymentDueMonths = 7
+	models.SetSettingsPolicy(policy)
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+
+	service := NewReportService(nil, nil, nil, nil)
+	now := time.Date(2026, 11, 11, 15, 30, 0, 0, time.UTC)
+	contract := balanceTestContract()
+	contract.FinancingType = models.FinancingTypeBank
+	contract.PaymentTerm = 0
+	contract.CreatedAt = time.Date(2026, 3, 11, 16, 0, 0, 0, time.UTC)
+	contract.MaxPaymentDate = nil
+
+	data := service.prepareBalancePDFData(balanceTestUser(), []*models.Contract{contract}, now)
+
+	require.Len(t, data.Contracts, 1)
+	assert.Equal(t, "7 meses", data.Contracts[0].PaymentTerm)
+}
+
 func TestBuildBalancePDFLongStatementSpansPages(t *testing.T) {
 	service := NewReportService(nil, nil, nil, nil)
 	now := time.Date(2026, 11, 11, 15, 30, 0, 0, time.UTC)

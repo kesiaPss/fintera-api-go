@@ -452,6 +452,14 @@ func decodeContractResponse(t *testing.T, recorder *httptest.ResponseRecorder) s
 	return payload
 }
 
+func TestContractStoredPaymentTerm(t *testing.T) {
+	assert.Equal(t, 0, contractStoredPaymentTerm(models.FinancingTypeBank, 12))
+	assert.Equal(t, 0, contractStoredPaymentTerm(models.FinancingTypeCash, 12))
+	assert.Equal(t, 0, contractStoredPaymentTerm(" Bank ", 12))
+	assert.Equal(t, 24, contractStoredPaymentTerm(models.FinancingTypeDirect, 24))
+	assert.Equal(t, 0, contractStoredPaymentTerm(models.FinancingTypeDirect, 0))
+}
+
 func TestContractHandler_ShowByGUID(t *testing.T) {
 	contract := &models.Contract{
 		ID:              7,
@@ -660,8 +668,43 @@ func TestContractHandler_Update(t *testing.T) {
 		assert.Equal(t, 9, contractRepo.updated[0].PaymentTerm)
 	})
 
-	t.Run("schedule locked outside editable states", func(t *testing.T) {
+	t.Run("bank term is normalized to zero", func(t *testing.T) {
 		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+		contractRepo.byID = &models.Contract{
+			ID:            7,
+			Status:        models.ContractStatusPending,
+			PaymentTerm:   12,
+			FinancingType: models.FinancingTypeBank,
+		}
+
+		// The wizards send the direct-financing term for every modality; the
+		// update must not store it on a bank contract.
+		c, w := contractTestContext(http.MethodPatch, `{"payment_term":6}`, params, 1, "admin")
+		handler.Update(c)
+
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Len(t, contractRepo.updated, 1)
+		assert.Equal(t, 0, contractRepo.updated[0].PaymentTerm)
+	})
+
+	t.Run("cash term is normalized to zero", func(t *testing.T) {
+		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+		contractRepo.byID = &models.Contract{
+			ID:            7,
+			Status:        models.ContractStatusPending,
+			PaymentTerm:   12,
+			FinancingType: models.FinancingTypeCash,
+		}
+
+		c, w := contractTestContext(http.MethodPatch, `{"payment_term":6}`, params, 1, "admin")
+		handler.Update(c)
+
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Len(t, contractRepo.updated, 1)
+		assert.Equal(t, 0, contractRepo.updated[0].PaymentTerm)
+	})
+
+	t.Run("schedule locked outside editable states", func(t *testing.T) {		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
 		contractRepo.byID = &models.Contract{ID: 7, Status: models.ContractStatusApproved, PaymentTerm: 12}
 
 		c, w := contractTestContext(http.MethodPatch, `{"payment_term":6}`, params, 1, "admin")

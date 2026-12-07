@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jung-kurt/gofpdf"
 	"github.com/sjperalta/fintera-api/internal/models"
@@ -73,6 +74,9 @@ type ContractPDFFinancial struct {
 	InterestRate     string
 	MoratoryRate     string
 	FinancingType    string
+	IsBank           bool
+	BankName         string
+	BankCreditStatus string
 	Currency         string
 	RawDownPayment   float64
 }
@@ -239,6 +243,12 @@ func (r *reportPDFRenderer) financialSummary(financial ContractPDFFinancial) {
 		{Label: "TOTAL PAGADO", Value: financial.TotalPaid},
 		{Label: financial.BalanceLabel, Value: financial.Balance, Highlight: true},
 		{Label: "PRÓXIMO PAGO", Value: financial.NextPayment, Hint: financial.NextPaymentDate},
+	}
+	if financial.IsBank {
+		stats = append(stats,
+			pdfStat{Label: "BANCO", Value: financial.BankName},
+			pdfStat{Label: "ESTADO DEL CRÉDITO", Value: financial.BankCreditStatus},
+		)
 	}
 
 	r.drawStatGrid(stats, 4)
@@ -506,9 +516,14 @@ func (s *ReportService) prepareContractPDFData(ctx context.Context, contract *mo
 	}
 
 	currency := firstNonEmpty(contract.Currency, "HNL")
-	paymentTerm := "—"
-	if contract.PaymentTerm > 0 {
-		paymentTerm = fmt.Sprintf("%d meses", contract.PaymentTerm)
+	paymentTerm := pdfPaymentTermLabel(contract)
+	isBank := strings.EqualFold(strings.TrimSpace(contract.FinancingType), models.FinancingTypeBank)
+
+	bankName := ""
+	bankCreditStatus := ""
+	if isBank {
+		bankName = pointerValue(contract.BankName)
+		bankCreditStatus = bankCreditStatusLabel(pointerValue(contract.BankCreditStatus))
 	}
 
 	now := models.BusinessNow()
@@ -619,11 +634,14 @@ func (s *ReportService) prepareContractPDFData(ctx context.Context, contract *mo
 			// rate is the single source for the ordinary financing rate. The same
 			// project-level rate is used as the moratory rate until a dedicated
 			// moratory field exists (business/legal must confirm the distinction).
-			InterestRate:   fmt.Sprintf("%.2f", projectInterestRate),
-			MoratoryRate:   fmt.Sprintf("%.2f", projectInterestRate),
-			FinancingType:  translateFinancingType(contract.FinancingType),
-			Currency:       currency,
-			RawDownPayment: downPayment,
+			InterestRate:     fmt.Sprintf("%.2f", projectInterestRate),
+			MoratoryRate:     fmt.Sprintf("%.2f", projectInterestRate),
+			FinancingType:    translateFinancingType(contract.FinancingType),
+			IsBank:           isBank,
+			BankName:         bankName,
+			BankCreditStatus: bankCreditStatus,
+			Currency:         currency,
+			RawDownPayment:   downPayment,
 		},
 		BankAccount: s.projectBankAccount(ctx, contract),
 		Payments:    rows,
@@ -715,4 +733,86 @@ func bankAccountPhrase(account ContractPDFBankAccount) string {
 		phrase += " a nombre de " + account.Beneficiary
 	}
 	return phrase
+}
+
+// pdfPaymentTermLabel renders the financing term shown in the contract PDFs.
+// Direct contracts carry the configured term; bank and cash contracts have
+// PaymentTerm 0, so the term is derived in months from the contract's real
+// payment date — keeping the number consistent with the date printed in the
+// clauses even if the admin changes Finanzas afterwards. A bank contract
+// without a date yet falls back to the settings snapshot.
+// pdfPaymentTermLabel returns the term a contract document shows.
+//
+// Bank and cash contracts never pay monthly installments, so the label derives
+// from the contract's real dates instead of the stored payment_term: older
+// wizards sent the direct-financing term for every modality and it was stored
+// as-is, so a bank contract could carry a meaningless 12. The balance months
+// come from the actual payment date (or the deployment's configured window
+// while the bank has not confirmed one). Direct contracts keep their
+// installment term.
+func pdfPaymentTermLabel(contract *models.Contract) string {
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
+		if contract.MaxPaymentDate != nil && !contract.MaxPaymentDate.IsZero() && !contract.CreatedAt.IsZero() {
+			return fmt.Sprintf("%d meses", contractTermMonths(contract.CreatedAt, *contract.MaxPaymentDate))
+		}
+		return fmt.Sprintf("%d meses", policyPaymentDueMonths(contract.FinancingType))
+	}
+	if contract.PaymentTerm > 0 {
+		return fmt.Sprintf("%d meses", contract.PaymentTerm)
+	}
+	return "—"
+}
+
+// contractTermMonths returns the whole calendar months between the
+// business-calendar date of `from` (e.g. the contract creation timestamp) and
+// the stored calendar date of `to` (a date-only column), floored and never
+// below one.
+func contractTermMonths(from, to time.Time) int {
+	start := models.StartOfBusinessDay(from)
+	end := models.StartOfStoredBusinessDay(to)
+	months := (end.Year()-start.Year())*12 + int(end.Month()) - int(start.Month())
+	if end.Day() < start.Day() {
+		months--
+	}
+	if months < 1 {
+		return 1
+	}
+	return months
+}
+
+// policyPaymentDueMonths returns the configured payment window in months from
+// the settings snapshot for a bank or cash contract.
+func policyPaymentDueMonths(financingType string) int {
+	policy := models.SettingsPolicySnapshot()
+	switch strings.ToLower(strings.TrimSpace(financingType)) {
+	case models.FinancingTypeCash:
+		return positiveOrDefault(policy.CashPaymentDueMonths, models.DefaultCashPaymentDueMonths)
+	default:
+		return positiveOrDefault(policy.BankPaymentDueMonths, models.DefaultBankPaymentDueMonths)
+	}
+}
+
+func positiveOrDefault(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+// bankCreditStatusLabel maps the stored credit status to the Spanish label
+// shown in the contract PDF. Unknown or empty values render as a dash.
+func bankCreditStatusLabel(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case models.BankCreditStatusNotStarted:
+		return "No iniciado"
+	case models.BankCreditStatusPreQualified:
+		return "Pre-calificado"
+	case models.BankCreditStatusPreApproved:
+		return "Pre-aprobado"
+	case models.BankCreditStatusApproved:
+		return "Aprobado"
+	default:
+		return "—"
+	}
 }
