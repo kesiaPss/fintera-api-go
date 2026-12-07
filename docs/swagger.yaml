@@ -3380,6 +3380,10 @@ paths:
         in: query
         name: status
         type: string
+      - description: Filter pending overdue payments by age bucket (30, 60 or 90)
+        in: query
+        name: overdue_bucket
+        type: string
       - description: Search by applicant name, email, phone, identity, payment description,
           lot, project, or contract id/guid
         in: query

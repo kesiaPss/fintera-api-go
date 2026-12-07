@@ -1028,6 +1028,20 @@ func (r *paymentRepository) List(ctx context.Context, query *ListQuery) ([]model
 		}
 	}
 
+	// Aging buckets match models.AgingBucketIndex as exposed by the payments
+	// stats aging panel: 30 covers 1-30 days past due, 60 covers 31-60 and 90
+	// covers 61+ (the panel folds 61-90 into its 90+ bucket). Only pending
+	// payments past their due date carry an age, mirroring the virtual
+	// "overdue" status.
+	switch bucket := strings.TrimSpace(query.Filters["overdue_bucket"]); bucket {
+	case "30":
+		db = db.Where("payments.status = ? AND payments.due_date < CURRENT_DATE AND payments.due_date >= CURRENT_DATE - 30", models.PaymentStatusPending)
+	case "60":
+		db = db.Where("payments.status = ? AND payments.due_date < CURRENT_DATE - 30 AND payments.due_date >= CURRENT_DATE - 60", models.PaymentStatusPending)
+	case "90":
+		db = db.Where("payments.status = ? AND payments.due_date < CURRENT_DATE - 60", models.PaymentStatusPending)
+	}
+
 	// Apply date filters
 	if val, ok := query.Filters["start_date"]; ok && val != "" {
 		db = db.Where("payments.payment_date >= ? OR (payments.payment_date IS NULL AND payments.due_date >= ?)", val, val)

@@ -393,6 +393,41 @@ func TestPaymentRepository_ListSearchTermIncludesContractIDAndGUID(t *testing.T)
 	}
 }
 
+func TestPaymentRepository_ListOverdueBucketSQL(t *testing.T) {
+	cases := []struct {
+		bucket string
+		where  string
+	}{
+		{"30", `payments\.status = \$1 AND payments\.due_date < CURRENT_DATE AND payments\.due_date >= CURRENT_DATE - 30`},
+		{"60", `payments\.status = \$1 AND payments\.due_date < CURRENT_DATE - 30 AND payments\.due_date >= CURRENT_DATE - 60`},
+		{"90", `payments\.status = \$1 AND payments\.due_date < CURRENT_DATE - 60`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.bucket, func(t *testing.T) {
+			db, mock := setupMockDB(t)
+			repo := NewPaymentRepository(db)
+
+			query := NewListQuery()
+			query.Filters["overdue_bucket"] = tc.bucket
+
+			// Count clone and page query share the same bucket predicate.
+			mock.ExpectQuery(tc.where).
+				WithArgs(models.PaymentStatusPending).
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+			mock.ExpectQuery(tc.where).
+				WithArgs(models.PaymentStatusPending, sqlmock.AnyArg()).
+				WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+			payments, total, err := repo.List(context.Background(), query)
+
+			require.NoError(t, err)
+			assert.Empty(t, payments)
+			assert.Equal(t, int64(0), total)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
 func TestContractRepository_StreamForCommissionsKeysetsWithCursor(t *testing.T) {
 	db, mock := setupMockDB(t)
 	mock.MatchExpectationsInOrder(false)
