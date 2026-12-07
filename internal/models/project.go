@@ -26,7 +26,7 @@ type Project struct {
 	CommissionRateCash   float64   `gorm:"type:decimal(5,2);default:0" json:"commission_rate_cash"`
 	MeasurementUnit      string    `gorm:"default:m2" json:"measurement_unit"`
 	DeliveryDate         *string   `gorm:"type:date" json:"delivery_date"`
-	IsPublished          bool      `gorm:"column:is_published;default:true" json:"is_published"`
+	IsPublished          bool      `gorm:"column:is_published;default:false" json:"is_published"`
 	IsActive             bool      `gorm:"column:is_active;default:true" json:"is_active"`
 	CreatedAt            time.Time `json:"created_at"`
 	UpdatedAt            time.Time `json:"updated_at"`

@@ -56,6 +56,11 @@ overdue interest), `guid`, `commission_rate`, `commission_rate_direct`
 (default 4), `commission_rate_bank` (default 6), `commission_rate_cash`
 (default 7), `measurement_unit`, `delivery_date`, `is_published`, `is_active`.
 
+`is_published` defaults to `false`: projects created from the admin form or the
+CSV import start as drafts and only appear in the public catalog after an
+explicit admin publish action (`POST /projects/:project_id/publish`). Existing
+rows keep their current visibility when the default changes.
+
 `measurement_unit` (`m2`, `ft2`, `vara2`) is the pricing/display unit:
 `price_per_square_unit` is per that unit and lot areas are surfaced in it,
 while lot dimensions are always stored in meters.

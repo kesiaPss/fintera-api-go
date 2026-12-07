@@ -158,6 +158,7 @@ func TestProjectService_Create(t *testing.T) {
 		LotCount:           2,
 		PricePerSquareUnit: 100,
 		MeasurementUnit:    "m2",
+		IsPublished:        true,
 	}
 
 	mockProjRepo.On("Create", mock.Anything, mock.AnythingOfType("*models.Project")).Return(nil)
@@ -166,6 +167,7 @@ func TestProjectService_Create(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.NotEmpty(t, project.GUID)
+	assert.False(t, project.IsPublished)
 	assert.Len(t, project.Lots, 2)
 	assert.Equal(t, "Lote 001", project.Lots[0].Name)
 	assert.Equal(t, models.LotStatusAvailable, project.Lots[0].Status)
@@ -599,7 +601,9 @@ func TestProjectService_ImportCSVCreateAndSkipDuplicates(t *testing.T) {
 	service := NewProjectService(mockProjRepo, mockLotRepo, NewAuditService(gdb))
 	existing := []models.Project{{ID: 4, GUID: "existing-guid", Name: "Existente", Code: stringPtr("DUP")}}
 	mockProjRepo.On("FindAll", ctx).Return(existing, nil)
-	mockProjRepo.On("Create", ctx, mock.AnythingOfType("*models.Project")).Return(nil)
+	mockProjRepo.On("Create", ctx, mock.MatchedBy(func(project *models.Project) bool {
+		return project.Name == "Nuevo" && !project.IsPublished
+	})).Return(nil)
 
 	records, err := ParseProjectCSV(strings.NewReader(
 		"name,code,address,price_per_square_unit\n" +
@@ -650,7 +654,8 @@ func TestProjectService_ImportCSVUpdatesExisting(t *testing.T) {
 			project.Name == "Actualizado" &&
 			project.InterestRate == 5 &&
 			project.LotCount == 9 &&
-			project.GUID == "existing-guid"
+			project.GUID == "existing-guid" &&
+			project.IsPublished
 	})).Return(nil)
 
 	records, err := ParseProjectCSV(strings.NewReader(

@@ -333,7 +333,7 @@ func TestProjectHandler_Create(t *testing.T) {
 		mockDB.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 
 		c, w := projectRequestContext(http.MethodPost,
-			`{"project":{"name":"Altos","lot_count":2,"price_per_square_unit":100,"measurement_unit":"m2"}}`, nil, 1)
+			`{"project":{"name":"Altos","lot_count":2,"price_per_square_unit":100,"measurement_unit":"m2","is_published":true}}`, nil, 1)
 		handler.Create(c)
 
 		if w.Code != http.StatusCreated {
@@ -345,8 +345,21 @@ func TestProjectHandler_Create(t *testing.T) {
 		if repo.created[0].GUID == "" {
 			t.Fatal("expected a generated GUID")
 		}
+		if repo.created[0].IsPublished {
+			t.Fatal("expected a newly created project to be a draft")
+		}
 		if len(repo.created[0].Lots) != 2 {
 			t.Fatalf("lots = %d, want 2", len(repo.created[0].Lots))
+		}
+
+		var payload struct {
+			Project models.ProjectResponse `json:"project"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if payload.Project.IsPublished {
+			t.Fatal("expected the response to report is_published=false")
 		}
 	})
 
