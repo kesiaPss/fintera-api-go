@@ -8240,6 +8240,24 @@ const docTemplate = `{
             "properties": {
                 "app_name": {
                     "type": "string"
+                },
+                "theme_accent": {
+                    "type": "string"
+                },
+                "theme_accent_dark": {
+                    "type": "string"
+                },
+                "theme_primary": {
+                    "type": "string"
+                },
+                "theme_primary_dark": {
+                    "type": "string"
+                },
+                "theme_secondary": {
+                    "type": "string"
+                },
+                "theme_secondary_dark": {
+                    "type": "string"
                 }
             }
         },
@@ -8359,6 +8377,24 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "logo_url": {
+                    "type": "string"
+                },
+                "theme_accent": {
+                    "type": "string"
+                },
+                "theme_accent_dark": {
+                    "type": "string"
+                },
+                "theme_primary": {
+                    "type": "string"
+                },
+                "theme_primary_dark": {
+                    "type": "string"
+                },
+                "theme_secondary": {
+                    "type": "string"
+                },
+                "theme_secondary_dark": {
                     "type": "string"
                 },
                 "updated_at": {

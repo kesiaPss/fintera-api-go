@@ -48,6 +48,13 @@ context.
 
 `GET /swagger/*any`, `/`, `/uploads/*`, and `/receipts/*` are also public.
 
+`GET /api/v1/branding` returns the application name, both logos, and the
+optional theme palette (primary/secondary/accent, light and dark; `null` when
+unset). It sends an `ETag` and honors `If-None-Match` with `304 Not Modified`,
+and is cacheable with stale-while-revalidate. `PUT /api/v1/branding` is a
+partial admin update: omitted fields keep their value, theme colors are
+validated and normalized to `#RRGGBB`, and an empty value clears a color.
+
 ### General settings payload
 
 `GET /api/v1/settings` returns the support contact, the reservation and

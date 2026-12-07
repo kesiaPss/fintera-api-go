@@ -264,3 +264,71 @@ func TestBrandingRemoveLogo(t *testing.T) {
 func strPtr(s string) *string {
 	return &s
 }
+
+func TestBrandingUpdatePalettePreservesNameAndLogos(t *testing.T) {
+	repo := &fakeBrandingRepo{row: &models.Branding{
+		AppName:  "Acme",
+		LogoPath: strPtr("uploads/branding/a.png"),
+	}}
+	svc := newBrandingTestService(repo, newFakeBrandingStorage())
+
+	primary := "  #22c55e "
+	darkAccent := "2563eb"
+	branding, err := svc.Update(context.Background(), BrandingUpdate{
+		ThemePrimary:    &primary,
+		ThemeAccentDark: &darkAccent,
+	}, 1)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if branding.AppName != "Acme" {
+		t.Errorf("expected name to be preserved, got %q", branding.AppName)
+	}
+	if branding.LogoPath == nil || *branding.LogoPath != "uploads/branding/a.png" {
+		t.Error("expected logo to be preserved")
+	}
+	if branding.ThemePrimary == nil || *branding.ThemePrimary != "#22C55E" {
+		t.Errorf("expected normalized primary, got %v", branding.ThemePrimary)
+	}
+	if branding.ThemeAccentDark == nil || *branding.ThemeAccentDark != "#2563EB" {
+		t.Errorf("expected normalized dark accent, got %v", branding.ThemeAccentDark)
+	}
+	if repo.row == nil || repo.row.ThemePrimary == nil {
+		t.Error("expected palette to be persisted")
+	}
+}
+
+func TestBrandingUpdatePaletteValidation(t *testing.T) {
+	repo := &fakeBrandingRepo{}
+	svc := newBrandingTestService(repo, newFakeBrandingStorage())
+
+	for _, invalid := range []string{"#12345", "red", "#GGGGGG", "22C55E00"} {
+		value := invalid
+		if _, err := svc.Update(context.Background(), BrandingUpdate{ThemePrimary: &value}, 1); err == nil {
+			t.Errorf("expected error for invalid color %q", invalid)
+		}
+	}
+	if repo.row != nil {
+		t.Error("expected no row to be persisted after invalid colors")
+	}
+}
+
+func TestBrandingUpdatePaletteClear(t *testing.T) {
+	repo := &fakeBrandingRepo{row: &models.Branding{
+		AppName:      "Acme",
+		ThemePrimary: strPtr("#22C55E"),
+	}}
+	svc := newBrandingTestService(repo, newFakeBrandingStorage())
+
+	empty := "   "
+	branding, err := svc.Update(context.Background(), BrandingUpdate{ThemePrimary: &empty}, 1)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if branding.ThemePrimary != nil {
+		t.Errorf("expected cleared primary, got %v", branding.ThemePrimary)
+	}
+	if branding.AppName != "Acme" {
+		t.Error("expected name to be preserved")
+	}
+}

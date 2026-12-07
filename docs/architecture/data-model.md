@@ -227,9 +227,14 @@ global scope uses a partial unique index on `cache_key` where `project_id` is
 
 Singleton row (`CHECK (id = 1)`) holding the global application branding:
 `app_name` (default `Fintera`), `logo_path`, `logo_dark_path` (relative paths
-under `STORAGE_PATH`, served publicly at `/uploads/branding/...`). Read by
-anyone via `GET /api/v1/branding`; changed only by admins. Logo files live on
-the `STORAGE_PATH` volume, which must be persistent in production.
+under `STORAGE_PATH`, served publicly at `/uploads/branding/...`), plus the
+optional brand theme palette: `theme_primary`, `theme_secondary`,
+`theme_accent` and their `_dark` variants (`#RRGGBB`, nullable; `NULL` means
+the consumer uses its bundled default). Read by anyone via
+`GET /api/v1/branding` (ETag + stale-while-revalidate); changed only by admins
+through a partial `PUT /api/v1/branding`, where omitted fields keep their
+value and an empty color clears it. Logo files live on the `STORAGE_PATH`
+volume, which must be persistent in production.
 Transactional emails render `app_name` in their header, footer and welcome
 message, and every generated PDF (report exports, account statement, contract,
 rescission and customer record) renders it in its header, footer and document
