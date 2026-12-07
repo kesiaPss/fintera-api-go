@@ -56,6 +56,11 @@ overdue interest), `guid`, `commission_rate`, `commission_rate_direct`
 (default 4), `commission_rate_bank` (default 6), `commission_rate_cash`
 (default 7), `measurement_unit`, `delivery_date`, `is_published`, `is_active`.
 
+`is_published` defaults to `false`: projects created from the admin form or the
+CSV import start as drafts and only appear in the public catalog after an
+explicit admin publish action (`POST /projects/:project_id/publish`). Existing
+rows keep their current visibility when the default changes.
+
 `city` and `code` are optional discovery fields managed by admins. The public
 catalog also derives `price_from` / `price_to` from the effective lot prices and
 `drawing_count` from the project's drawings; it never exposes interest or

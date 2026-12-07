@@ -22,12 +22,12 @@ ON CONFLICT (email) DO NOTHING;
 -- 2. PROJECTS (idempotent: insert only if guid does not exist)
 -- ============================================
 
-INSERT INTO projects (name, description, project_type, address, city, code, lot_count, price_per_square_unit, interest_rate, guid, commission_rate, measurement_unit, created_at, updated_at)
-SELECT 'Portal Mar de Plata', 'Proyecto residencial frente al mar en Colonia Costarica, Omoa.', 'residential', 'Colonia Costarica, Omoa', 'Omoa', 'PMP-2025', 5, 2500.00, 5.00, 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 5.00, 'm2', NOW(), NOW()
+INSERT INTO projects (name, description, project_type, address, city, code, lot_count, price_per_square_unit, interest_rate, guid, commission_rate, measurement_unit, is_published, created_at, updated_at)
+SELECT 'Portal Mar de Plata', 'Proyecto residencial frente al mar en Colonia Costarica, Omoa.', 'residential', 'Colonia Costarica, Omoa', 'Omoa', 'PMP-2025', 5, 2500.00, 5.00, 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 5.00, 'm2', TRUE, NOW(), NOW()
 WHERE NOT EXISTS (SELECT 1 FROM projects WHERE guid = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11');
 
-INSERT INTO projects (name, description, project_type, address, city, code, lot_count, price_per_square_unit, interest_rate, guid, commission_rate, measurement_unit, created_at, updated_at)
-SELECT 'Ciudad Jaguar', 'Residencial exclusivo en Cieneguita, Puerto Cortes.', 'residential', 'Cieneguita, Puerto Cortes, Honduras', 'Puerto Cortés', 'CJ-2025', 5, 2500.00, 5.00, 'b1ffcd88-8d0a-3ff7-aa5c-5cc8bd270b22', 5.00, 'm2', NOW(), NOW()
+INSERT INTO projects (name, description, project_type, address, city, code, lot_count, price_per_square_unit, interest_rate, guid, commission_rate, measurement_unit, is_published, created_at, updated_at)
+SELECT 'Ciudad Jaguar', 'Residencial exclusivo en Cieneguita, Puerto Cortes.', 'residential', 'Cieneguita, Puerto Cortes, Honduras', 'Puerto Cortés', 'CJ-2025', 5, 2500.00, 5.00, 'b1ffcd88-8d0a-3ff7-aa5c-5cc8bd270b22', 5.00, 'm2', TRUE, NOW(), NOW()
 WHERE NOT EXISTS (SELECT 1 FROM projects WHERE guid = 'b1ffcd88-8d0a-3ff7-aa5c-5cc8bd270b22');
 
 -- ============================================

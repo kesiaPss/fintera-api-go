@@ -56,6 +56,11 @@ func (s *ProjectService) List(ctx context.Context, query *repository.ListQuery) 
 }
 
 func (s *ProjectService) Create(ctx context.Context, project *models.Project, actorID uint) error {
+	// Projects are always born as drafts. Publishing is an explicit admin
+	// action through SetProjectPublished, so neither the request payload nor
+	// the CSV import can publish a new project by accident.
+	project.IsPublished = false
+
 	// Auto-generate GUID if not provided
 	if project.GUID == "" {
 		project.GUID = uuid.New().String()
