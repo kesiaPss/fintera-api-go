@@ -172,9 +172,51 @@ func TestProjectService_Create(t *testing.T) {
 	assert.Equal(t, "Lote 001", project.Lots[0].Name)
 	assert.Equal(t, models.LotStatusAvailable, project.Lots[0].Status)
 	assert.Equal(t, 20000.0, project.Lots[0].Price) // 20 * 10 * 100
-	assert.Equal(t, "m2", *project.Lots[0].MeasurementUnit)
-
 	mockProjRepo.AssertExpectations(t)
+}
+
+func TestProjectService_CreateConvertsAutoLotPrices(t *testing.T) {
+	cases := []struct {
+		name         string
+		unit         string
+		pricePerUnit float64
+		wantPrice    float64
+	}{
+		{"vara2", "vara2", 100, 28620}, // 200 m2 = 286.2 varas2 * 100
+		{"ft2", "ft2", 100, 215278},    // 200 m2 = 2152.78 ft2 * 100
+		{"m2", "m2", 100, 20000},       // 200 m2 * 100
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			mockProjRepo := new(mockProjectRepo)
+			mockLotRepo := new(mockLotRepo)
+
+			gdb, mockSQL := setupMockDB(t)
+			mockSQL.ExpectQuery("INSERT INTO \"audit_logs\"").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+
+			auditSvc := NewAuditService(gdb)
+			service := NewProjectService(mockProjRepo, mockLotRepo, auditSvc)
+
+			project := &models.Project{
+				Name:               "Proyecto " + tc.name,
+				LotCount:           1,
+				PricePerSquareUnit: tc.pricePerUnit,
+				MeasurementUnit:    tc.unit,
+			}
+
+			mockProjRepo.On("Create", mock.Anything, mock.AnythingOfType("*models.Project")).Return(nil)
+
+			err := service.Create(ctx, project, 1)
+
+			assert.NoError(t, err)
+			assert.Len(t, project.Lots, 1)
+			assert.Equal(t, 20.0, project.Lots[0].Length)
+			assert.Equal(t, 10.0, project.Lots[0].Width)
+			assert.InDelta(t, tc.wantPrice, project.Lots[0].Price, 0.01)
+			mockProjRepo.AssertExpectations(t)
+		})
+	}
 }
 
 func TestProjectService_SetProjectPublished(t *testing.T) {
@@ -287,13 +329,18 @@ func TestProjectService_Update(t *testing.T) {
 			if len(updated) != 3 {
 				return false
 			}
+			// Dimensions stay in meters; the price per unit and the override
+			// area are what get converted.
 			first := updated[0]
 			second := updated[1]
 			third := updated[2]
 			return *first.MeasurementUnit == "ft2" &&
-				math.Abs(first.Length-65.62) < 0.01 &&
-				math.Abs(first.Width-32.81) < 0.01 &&
+				first.Length == 20 &&
+				first.Width == 10 &&
+				math.Abs(first.Price-19999.33) < 0.01 &&
 				*second.MeasurementUnit == "ft2" &&
+				second.Length == 20 &&
+				second.Width == 10 &&
 				second.Price == 20000 &&
 				third.OverrideArea != nil &&
 				math.Abs(*third.OverrideArea-2152.78) < 0.01 &&

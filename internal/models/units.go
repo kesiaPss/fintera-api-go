@@ -61,21 +61,6 @@ func ConvertArea(value float64, from, to string) float64 {
 	return round2(value / fromFactor * toFactor)
 }
 
-// ConvertLength converts a linear dimension between supported units.
-func ConvertLength(value float64, from, to string) float64 {
-	from = NormalizeMeasurementUnit(from)
-	to = NormalizeMeasurementUnit(to)
-	if from == to {
-		return value
-	}
-	fromFactor, fromOK := areaFactor(from)
-	toFactor, toOK := areaFactor(to)
-	if !fromOK || !toOK || fromFactor == 0 {
-		return value
-	}
-	return round2(value / math.Sqrt(fromFactor) * math.Sqrt(toFactor))
-}
-
 // ConvertPricePerArea converts a price per square unit so a lot's total price
 // stays economically equivalent after a unit change.
 func ConvertPricePerArea(value float64, from, to string) float64 {

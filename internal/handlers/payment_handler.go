@@ -90,6 +90,7 @@ func receiptDetailsFromRequest(c *gin.Context) (services.PaymentReceiptDetails, 
 // @Param page query int false "Page number" default(1)
 // @Param per_page query int false "Items per page" default(20)
 // @Param status query string false "Filter by status"
+// @Param overdue_bucket query string false "Filter pending overdue payments by age bucket (30, 60 or 90)"
 // @Param search_term query string false "Search by applicant name, email, phone, identity, payment description, lot, project, or contract id/guid"
 // @Success 200 {object} map[string]interface{}
 // @Security BearerAuth
@@ -99,6 +100,7 @@ func (h *PaymentHandler) Index(c *gin.Context) {
 	query.Filters["status"] = c.Query("status")
 	query.Filters["start_date"] = c.Query("start_date")
 	query.Filters["end_date"] = c.Query("end_date")
+	query.Filters["overdue_bucket"] = c.Query("overdue_bucket")
 
 	if search := c.Query("search"); search != "" {
 		query.Filters["search_term"] = search

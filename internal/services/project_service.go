@@ -68,7 +68,8 @@ func (s *ProjectService) Create(ctx context.Context, project *models.Project, ac
 
 	project.MeasurementUnit = models.NormalizeMeasurementUnit(project.MeasurementUnit)
 
-	// Auto-generate lots if lot count is specified
+	// Auto-generate lots if lot count is specified. Dimensions are meters;
+	// the price is the converted area times the project price per square unit.
 	if project.LotCount > 0 {
 		project.Lots = make([]models.Lot, 0, project.LotCount)
 		for i := 1; i <= project.LotCount; i++ {
@@ -78,9 +79,9 @@ func (s *ProjectService) Create(ctx context.Context, project *models.Project, ac
 				Status:          models.LotStatusAvailable,
 				Length:          20.0,
 				Width:           10.0,
-				Price:           project.PricePerSquareUnit * 200.0, // Assuming 20x10=200 area
 				MeasurementUnit: &project.MeasurementUnit,
 			}
+			lot.Price = lot.Area() * project.PricePerSquareUnit
 			project.Lots = append(project.Lots, lot)
 		}
 	}
@@ -137,8 +138,8 @@ func (s *ProjectService) Update(ctx context.Context, project *models.Project, ac
 		}
 
 		for i := range lots {
-			lots[i].Length = models.ConvertLength(lots[i].Length, oldUnit, newUnit)
-			lots[i].Width = models.ConvertLength(lots[i].Width, oldUnit, newUnit)
+			// Dimensions are meters and stay untouched; only the override
+			// area (stored in the unit) is converted between units.
 			if lots[i].OverrideArea != nil {
 				converted := models.ConvertArea(*lots[i].OverrideArea, oldUnit, newUnit)
 				lots[i].OverrideArea = &converted

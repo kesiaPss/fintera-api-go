@@ -290,9 +290,9 @@ func (p *Payment) ToResponse() PaymentResponse {
 			resp.LotName = p.Contract.Lot.Name
 			resp.LotAddress = p.Contract.Lot.Address
 
-			// Format dimensions as "width x length"
+			// Format dimensions as "width x length" (stored in meters)
 			if p.Contract.Lot.Width > 0 && p.Contract.Lot.Length > 0 {
-				resp.LotDimensions = fmt.Sprintf("%.2f x %.2f", p.Contract.Lot.Width, p.Contract.Lot.Length)
+				resp.LotDimensions = fmt.Sprintf("%.2f m x %.2f m", p.Contract.Lot.Width, p.Contract.Lot.Length)
 			}
 
 			// Add project details

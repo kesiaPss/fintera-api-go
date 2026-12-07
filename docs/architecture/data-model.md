@@ -61,6 +61,10 @@ CSV import start as drafts and only appear in the public catalog after an
 explicit admin publish action (`POST /projects/:project_id/publish`). Existing
 rows keep their current visibility when the default changes.
 
+`measurement_unit` (`m2`, `ft2`, `vara2`) is the pricing/display unit:
+`price_per_square_unit` is per that unit and lot areas are surfaced in it,
+while lot dimensions are always stored in meters.
+
 `city` and `code` are optional discovery fields managed by admins. The public
 catalog also derives `price_from` / `price_to` from the effective lot prices and
 `drawing_count` from the project's drawings; it never exposes interest or
@@ -79,9 +83,19 @@ Key columns: `project_id`, `name`, `status` (`available`, `reserved`,
 `override_price`, `override_area`, `measurement_unit`, `registration_number`,
 `address`, `note`, boundary strings (`north`, `south`, `east`, `west`).
 
+Measurement semantics: `length` and `width` are always **meters** and are
+never converted; the project `measurement_unit` only defines the unit used
+for areas and prices. `override_area` is stored in the project unit (the
+admin enters it next to the converted area). `price_per_square_unit` is per
+project unit, so a lot's price is the unit-native area times it.
+
 Derived helpers: `Area()` uses `override_area` when set, otherwise
-`length × width`; `EffectivePrice()` uses `override_price` when set, otherwise
-`price`.
+`length × width` converted from square meters to the lot's measurement unit
+(`Area()` is unit-native); `AreaM2()` returns pure square meters;
+`EffectivePrice()` uses `override_price` when set, otherwise `price`.
+Changing a project's unit converts `price_per_square_unit` and
+`override_area` values and recalculates available, non-override lot prices;
+dimensions never change.
 
 ### `contracts`
 
