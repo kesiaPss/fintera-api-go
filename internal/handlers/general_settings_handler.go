@@ -47,6 +47,8 @@ type generalSettingsUpdateRequest struct {
 	DownPaymentDueDaysWithReservation *int     `json:"down_payment_due_days_with_reservation"`
 	DownPaymentMinPercent             *float64 `json:"down_payment_min_percent"`
 	DownPaymentMaxPercent             *float64 `json:"down_payment_max_percent"`
+	BankPaymentDueMonths              *int     `json:"bank_payment_due_months"`
+	CashPaymentDueMonths              *int     `json:"cash_payment_due_months"`
 	PaymentTermMin                    *int     `json:"payment_term_min"`
 	PaymentTermMax                    *int     `json:"payment_term_max"`
 	ReservationMinPercent             *float64 `json:"reservation_min_percent"`
@@ -73,6 +75,7 @@ func isSettingsValidationError(err error) bool {
 		errors.Is(err, services.ErrInvalidHoldHours) ||
 		errors.Is(err, services.ErrInvalidMinAmount) ||
 		errors.Is(err, services.ErrInvalidPaymentWindow) ||
+		errors.Is(err, services.ErrInvalidCashPaymentWindow) ||
 		errors.Is(err, services.ErrInvalidPercentRange) ||
 		errors.Is(err, services.ErrInvalidReservationPercent) ||
 		errors.Is(err, services.ErrInvalidPaymentTermRange) ||
@@ -124,6 +127,8 @@ func (h *GeneralSettingsHandler) Update(c *gin.Context) {
 		ReservationDueDays:                req.ReservationDueDays,
 		DownPaymentDueDays:                req.DownPaymentDueDays,
 		DownPaymentDueDaysWithReservation: req.DownPaymentDueDaysWithReservation,
+		BankPaymentDueMonths:              req.BankPaymentDueMonths,
+		CashPaymentDueMonths:              req.CashPaymentDueMonths,
 		DownPaymentMinPercent:             req.DownPaymentMinPercent,
 		DownPaymentMaxPercent:             req.DownPaymentMaxPercent,
 		PaymentTermMin:                    req.PaymentTermMin,

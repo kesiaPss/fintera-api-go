@@ -26,6 +26,7 @@ var (
 	ErrInvalidHoldHours          = errors.New("el bloqueo de reserva debe estar entre 1 y 720 horas")
 	ErrInvalidMinAmount          = errors.New("el monto mínimo de reserva no puede ser negativo")
 	ErrInvalidPaymentWindow      = errors.New("las ventanas de vencimiento deben estar entre 1 y 365 días y en orden creciente")
+	ErrInvalidCashPaymentWindow  = errors.New("el vencimiento del pago de contado debe estar entre 1 y 100 meses")
 	ErrInvalidPercentRange       = errors.New("los porcentajes de pago inicial deben cumplir 0 < mínimo < máximo ≤ 100")
 	ErrInvalidReservationPercent = errors.New("el porcentaje mínimo de reserva debe estar entre 0 y 100")
 	ErrInvalidPaymentTermRange   = errors.New("el rango de plazo debe cumplir 1 ≤ mínimo ≤ máximo ≤ 360 meses")
@@ -223,6 +224,12 @@ func applySettingsDefaults(settings *models.GeneralSettings) {
 	if settings.DownPaymentDueDaysWithReservation <= 0 {
 		settings.DownPaymentDueDaysWithReservation = models.DefaultDownPaymentDueDaysWithReservation
 	}
+	if settings.BankPaymentDueMonths <= 0 {
+		settings.BankPaymentDueMonths = models.DefaultBankPaymentDueMonths
+	}
+	if settings.CashPaymentDueMonths <= 0 {
+		settings.CashPaymentDueMonths = models.DefaultCashPaymentDueMonths
+	}
 	if settings.UpcomingReminderDays < 0 {
 		settings.UpcomingReminderDays = models.DefaultUpcomingReminderDays
 	}
@@ -251,6 +258,12 @@ func validateGeneralSettings(settings *models.GeneralSettings) error {
 	}
 	if settings.DownPaymentDueDaysWithReservation < 1 || settings.DownPaymentDueDaysWithReservation > 365 {
 		return ErrInvalidPaymentWindow
+	}
+	if settings.BankPaymentDueMonths < 1 || settings.BankPaymentDueMonths > 100 {
+		return ErrInvalidPaymentWindow
+	}
+	if settings.CashPaymentDueMonths < 1 || settings.CashPaymentDueMonths > 100 {
+		return ErrInvalidCashPaymentWindow
 	}
 	// A customer pays the reservation first, then the down payment: the windows
 	// must never put the down payment before the reservation.

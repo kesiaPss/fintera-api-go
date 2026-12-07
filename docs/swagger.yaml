@@ -212,6 +212,10 @@ definitions:
     type: object
   handlers.generalSettingsUpdateRequest:
     properties:
+      bank_payment_due_months:
+        type: integer
+      cash_payment_due_months:
+        type: integer
       default_currency:
         type: string
       default_locale:
@@ -4218,7 +4222,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: Approve a pending contract (Admin)
+      description: Approve a pending contract (Admin)// @Tags Contracts
       parameters:
       - description: Contract ID
         in: path
@@ -4245,8 +4249,6 @@ paths:
       security:
       - BearerAuth: []
       summary: Approve Contract
-      tags:
-      - Contracts
   /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/cancel:
     post:
       consumes:
@@ -4604,6 +4606,39 @@ paths:
       security:
       - BearerAuth: []
       summary: Reject Contract
+      tags:
+      - Contracts
+  /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/schedule/repair:
+    post:
+      description: Regenerate the missing payments of an approved contract whose schedule
+        was never generated (Admin). Existing payments are kept; a bank contract without
+        a date gets the provisional policy date.
+      parameters:
+      - description: Contract ID
+        in: path
+        name: contract_id
+        required: true
+        type: integer
+      - description: Project ID
+        in: path
+        name: project_id
+        required: true
+        type: integer
+      - description: Lot ID
+        in: path
+        name: lot_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.ContractResponse'
+      security:
+      - BearerAuth: []
+      summary: Repair Contract Schedule
       tags:
       - Contracts
   /projects/{project_id}/lots/{lot_id}/photos:

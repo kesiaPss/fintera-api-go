@@ -1247,11 +1247,15 @@ func TestContractService_Approve_PropagatesLedgerError(t *testing.T) {
 	service, contractRepo, _, _, paymentRepo, ledgerRepo, _ := newContractServiceForActions(t)
 
 	amount := 10000.0
+	down := 2000.0
+	reserve := 1000.0
 	contract := &models.Contract{
 		ID:              1,
 		LotID:           1,
 		Status:          models.ContractStatusPending,
 		Amount:          &amount,
+		DownPayment:     &down,
+		ReserveAmount:   &reserve,
 		PaymentTerm:     2,
 		ApplicantUserID: 2,
 	}
@@ -1265,6 +1269,182 @@ func TestContractService_Approve_PropagatesLedgerError(t *testing.T) {
 
 	assert.ErrorContains(t, err, "failed to create initial ledger entry")
 	paymentRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+}
+
+// TestContractService_UpdatePaymentDate_MovesOnlyPendingFull pins the
+// reschedule rule: the bank's date moves the pending balance payment and
+// leaves submitted or settled ones untouched.
+func TestContractService_UpdatePaymentDate_MovesOnlyPendingFull(t *testing.T) {
+	ctx := context.Background()
+	service, contractRepo, _, _, paymentRepo, _, _ := newContractServiceForActions(t)
+
+	amount, down, reserve := 300000.0, 90000.0, 45000.0
+	old := time.Now().AddDate(0, 0, 10)
+	contract := &models.Contract{
+		ID:             1,
+		Status:         models.ContractStatusApproved,
+		Amount:         &amount,
+		DownPayment:    &down,
+		ReserveAmount:  &reserve,
+		FinancingType:  models.FinancingTypeBank,
+		MaxPaymentDate: &old,
+	}
+	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil).Twice()
+	contractRepo.On("Update", ctx, mock.AnythingOfType("*models.Contract")).Return(nil)
+
+	newDate := time.Now().AddDate(0, 0, 40)
+	newDay := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), 0, 0, 0, 0, time.UTC)
+	pendingFull := models.Payment{ID: 11, PaymentType: models.PaymentTypeFull, Status: models.PaymentStatusPending, DueDate: old}
+	paidFull := models.Payment{ID: 12, PaymentType: models.PaymentTypeFull, Status: models.PaymentStatusPaid, DueDate: old}
+	paymentRepo.On("FindByContract", ctx, uint(1)).Return([]models.Payment{pendingFull, paidFull}, nil)
+	paymentRepo.On("Update", ctx, mock.MatchedBy(func(p *models.Payment) bool {
+		return p.ID == 11 && p.DueDate.Equal(newDay)
+	})).Return(nil).Once()
+
+	updated, err := service.UpdatePaymentDate(ctx, 1, newDate)
+
+	assert.NoError(t, err)
+	assert.NotNil(t, updated)
+	assert.True(t, updated.MaxPaymentDate.Equal(newDay))
+	paymentRepo.AssertNumberOfCalls(t, "Update", 1)
+}
+
+// TestContractService_UpdatePaymentDate_RejectsOtherModalities: the date only
+// applies to bank and cash contracts.
+func TestContractService_UpdatePaymentDate_RejectsOtherModalities(t *testing.T) {
+	ctx := context.Background()
+	service, contractRepo, _, _, _, _, _ := newContractServiceForActions(t)
+
+	contract := &models.Contract{ID: 1, FinancingType: models.FinancingTypeDirect, Status: models.ContractStatusApproved}
+	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
+
+	_, err := service.UpdatePaymentDate(ctx, 1, time.Now())
+
+	assert.ErrorContains(t, err, "bancario o de contado")
+}
+
+// TestContractService_RepairSchedule_CreatesMissingPayments pins the repair:
+// an approved bank contract that only has its reservation gets the missing
+// rows without duplicating anything.
+func TestContractService_RepairSchedule_CreatesMissingPayments(t *testing.T) {
+	ctx := context.Background()
+	service, contractRepo, _, _, paymentRepo, _, mockSQL := newContractServiceForActions(t)
+	mockSQL.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+
+	amount, down, reserve := 300000.0, 90000.0, 45000.0
+	contract := &models.Contract{
+		ID:            1,
+		Status:        models.ContractStatusApproved,
+		Amount:        &amount,
+		DownPayment:   &down,
+		ReserveAmount: &reserve,
+		FinancingType: models.FinancingTypeBank,
+	}
+	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil).Twice()
+	contractRepo.On("Update", ctx, mock.AnythingOfType("*models.Contract")).Return(nil)
+	paymentRepo.On("FindByContract", ctx, uint(1)).Return([]models.Payment{
+		{ID: 9, PaymentType: models.PaymentTypeReservation, Status: models.PaymentStatusPending},
+	}, nil)
+	var createdTypes []string
+	paymentRepo.On("Create", ctx, mock.AnythingOfType("*models.Payment")).
+		Run(func(args mock.Arguments) {
+			createdTypes = append(createdTypes, args.Get(1).(*models.Payment).PaymentType)
+		}).
+		Return(nil)
+
+	_, err := service.RepairSchedule(ctx, 1)
+
+	assert.NoError(t, err)
+	assert.Equal(t, []string{models.PaymentTypeDownPayment, models.PaymentTypeFull}, createdTypes)
+	assert.NotNil(t, contract.MaxPaymentDate, "the provisional bank date must be stored")
+}
+
+// TestContractService_RepairSchedule_RejectsNonApproved keeps the repair off
+// the normal lifecycle.
+func TestContractService_RepairSchedule_RejectsNonApproved(t *testing.T) {
+	ctx := context.Background()
+	service, contractRepo, _, _, _, _, _ := newContractServiceForActions(t)
+
+	contract := &models.Contract{ID: 1, Status: models.ContractStatusPending}
+	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
+
+	_, err := service.RepairSchedule(ctx, 1)
+
+	assert.ErrorContains(t, err, "contrato aprobado")
+}
+
+// TestContractService_Approve_ScheduleFailureKeepsStatus pins the atomic
+// approval: when the schedule cannot be generated nothing is persisted, so the
+// contract keeps its status and the approval can simply be retried.
+func TestContractService_Approve_ScheduleFailureKeepsStatus(t *testing.T) {
+	ctx := context.Background()
+	service, contractRepo, _, _, paymentRepo, _, _ := newContractServiceForActions(t)
+
+	// A bank contract without the schedule inputs cannot build its plan.
+	amount := 10000.0
+	contract := &models.Contract{
+		ID:              1,
+		LotID:           1,
+		Status:          models.ContractStatusSubmitted,
+		Amount:          &amount,
+		PaymentTerm:     2,
+		FinancingType:   models.FinancingTypeBank,
+		ApplicantUserID: 2,
+	}
+	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
+
+	_, err := service.Approve(ctx, 1)
+
+	assert.ErrorContains(t, err, "failed to generate payment schedule")
+	assert.Equal(t, models.ContractStatusSubmitted, contract.Status, "the status must not move before the schedule exists")
+	contractRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+	paymentRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+}
+
+// TestContractService_Approve_BankWithoutDateGetsProvisional pins the
+// provisional bank date: a bank contract approved without a payment date gets
+// one from the policy and a complete schedule.
+func TestContractService_Approve_BankWithoutDateGetsProvisional(t *testing.T) {
+	ctx := context.Background()
+	service, contractRepo, lotRepo, _, paymentRepo, ledgerRepo, mockSQL := newContractServiceForActions(t)
+	mockSQL.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+
+	amount, down, reserve := 300000.0, 90000.0, 45000.0
+	contract := &models.Contract{
+		ID:              1,
+		LotID:           1,
+		Status:          models.ContractStatusSubmitted,
+		Amount:          &amount,
+		DownPayment:     &down,
+		ReserveAmount:   &reserve,
+		FinancingType:   models.FinancingTypeBank,
+		ApplicantUserID: 2,
+		Lot:             models.Lot{ID: 1, Name: "Lote 1", Project: models.Project{Name: "Proyecto"}},
+		ApplicantUser:   models.User{ID: 2, FullName: "Cliente"},
+	}
+
+	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
+	contractRepo.On("Update", ctx, mock.AnythingOfType("*models.Contract")).Return(nil)
+	ledgerRepo.On("Create", ctx, mock.AnythingOfType("*models.ContractLedgerEntry")).Return(nil)
+	paymentRepo.On("FindByContract", ctx, uint(1)).Return([]models.Payment{}, nil)
+	var createdTypes []string
+	paymentRepo.On("Create", ctx, mock.AnythingOfType("*models.Payment")).
+		Run(func(args mock.Arguments) {
+			createdTypes = append(createdTypes, args.Get(1).(*models.Payment).PaymentType)
+		}).
+		Return(nil)
+	lotRepo.On("FindByID", ctx, uint(1)).Return(&models.Lot{ID: 1}, nil)
+	lotRepo.On("Update", ctx, mock.AnythingOfType("*models.Lot")).Return(nil)
+
+	approved, err := service.Approve(ctx, 1)
+
+	assert.NoError(t, err)
+	assert.NotNil(t, approved.MaxPaymentDate, "the provisional bank date must be stored")
+	assert.Equal(t, []string{
+		models.PaymentTypeReservation,
+		models.PaymentTypeDownPayment,
+		models.PaymentTypeFull,
+	}, createdTypes)
 }
 
 func TestContractService_Close_RejectsOutstandingBalance(t *testing.T) {
