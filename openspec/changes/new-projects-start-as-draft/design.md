@@ -63,7 +63,7 @@ definitions in sync.
 
 ### Change the database default with a new migration
 
-Add `000057_default_new_projects_to_draft`:
+Add `000058_default_new_projects_to_draft`:
 
 - `up`: `ALTER TABLE projects ALTER COLUMN is_published SET DEFAULT FALSE;`
 - `down`: `ALTER TABLE projects ALTER COLUMN is_published SET DEFAULT TRUE;`

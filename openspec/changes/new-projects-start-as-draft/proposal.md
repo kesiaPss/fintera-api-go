@@ -37,7 +37,7 @@ None.
 
 ## Impact
 
-- `internal/database/migrations/000057_default_new_projects_to_draft.{up,down}.sql`
+- `internal/database/migrations/000058_default_new_projects_to_draft.{up,down}.sql`
   (new migration)
 - `internal/models/project.go` (`is_published` GORM default)
 - `internal/services/project_service.go` (`Create` forces draft state; covers

@@ -1,7 +1,7 @@
 ## 1. Database migration
 
-- [x] 1.1 Add `internal/database/migrations/000057_default_new_projects_to_draft.up.sql` with `ALTER TABLE projects ALTER COLUMN is_published SET DEFAULT FALSE;`
-- [x] 1.2 Add the paired `000057_default_new_projects_to_draft.down.sql` restoring `DEFAULT TRUE`
+- [x] 1.1 Add `internal/database/migrations/000058_default_new_projects_to_draft.up.sql` with `ALTER TABLE projects ALTER COLUMN is_published SET DEFAULT FALSE;`
+- [x] 1.2 Add the paired `000058_default_new_projects_to_draft.down.sql` restoring `DEFAULT TRUE`
 - [x] 1.3 Apply the migration against a local database with `make migrate-up` and confirm the new default with `\d projects` (skip if no local DB is available)
 
 ## 2. Model and service
