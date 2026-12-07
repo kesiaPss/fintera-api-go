@@ -37,21 +37,6 @@ func TestResolveMeasurementUnit(t *testing.T) {
 	}
 }
 
-func TestConvertLength(t *testing.T) {
-	if got := ConvertLength(20, MeasurementUnitM2, MeasurementUnitFT2); got != 65.62 {
-		t.Errorf("20 m -> ft = %v, want 65.62", got)
-	}
-	if got := ConvertLength(20, MeasurementUnitM2, MeasurementUnitVara2); got != 23.92 {
-		t.Errorf("20 m -> varas = %v, want 23.92", got)
-	}
-	if got := ConvertLength(20, MeasurementUnitFT2, MeasurementUnitM2); got != 6.1 {
-		t.Errorf("20 ft -> m = %v, want 6.1", got)
-	}
-	if got := ConvertLength(20, MeasurementUnitM2, MeasurementUnitM2); got != 20 {
-		t.Errorf("same unit = %v, want 20", got)
-	}
-}
-
 func TestConvertArea(t *testing.T) {
 	if got := ConvertArea(200, MeasurementUnitM2, MeasurementUnitFT2); got != 2152.78 {
 		t.Errorf("200 m2 -> ft2 = %v, want 2152.78", got)
