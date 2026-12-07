@@ -7,7 +7,7 @@ The branding singleton lives in `branding_settings` (one row, id 1) and is expos
 ### Storage
 
 - Six nullable `varchar(7)` columns on `branding_settings`, one per role and mode: `theme_primary`, `theme_secondary`, `theme_accent`, `theme_primary_dark`, `theme_secondary_dark`, `theme_accent_dark`.
-- A single additive migration (`000053_branding_theme_palette`) adds and drops them. No backfill: `NULL` means "use the consumer's bundled default".
+- A single additive migration (`000057_branding_theme_palette`) adds and drops them. No backfill: `NULL` means "use the consumer's bundled default".
 - The model stores `*string` and `ToResponse` returns them as nullable JSON fields, keeping the existing flat branding shape (`app_name`, `logo_url`, `logo_dark_url`, plus the six keys). Flat fields let clients merge and cache without a nested schema.
 
 ### Partial update

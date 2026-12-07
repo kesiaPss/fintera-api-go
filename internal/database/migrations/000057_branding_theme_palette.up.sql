@@ -1,4 +1,4 @@
--- 000053: optional brand theme palette for consumers (FinteraWeb).
+-- 000057: optional brand theme palette for consumers (FinteraWeb).
 --
 -- Six nullable colors: the light and dark value of the primary, secondary and
 -- accent roles. NULL means "use the consumer's bundled default", so existing

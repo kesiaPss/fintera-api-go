@@ -1,4 +1,4 @@
--- Revert 000053: drop the optional theme palette columns.
+-- Revert 000057: drop the optional theme palette columns.
 
 ALTER TABLE branding_settings
     DROP COLUMN IF EXISTS theme_primary,

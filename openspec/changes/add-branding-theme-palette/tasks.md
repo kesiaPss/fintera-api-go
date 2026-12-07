@@ -1,7 +1,7 @@
 ## 1. Model and migration
 
 - [x] 1.1 Add the six nullable theme fields to `internal/models/branding.go` (model, `BrandingResponse`, `ToResponse`).
-- [x] 1.2 Add `internal/database/migrations/000053_branding_theme_palette.up.sql` and `.down.sql`.
+- [x] 1.2 Add `internal/database/migrations/000057_branding_theme_palette.up.sql` and `.down.sql`.
 - [x] 1.3 Add hex validation/normalization helpers in `internal/models/branding.go` or the service, with unit tests.
 
 ## 2. Service
