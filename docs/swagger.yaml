@@ -209,6 +209,18 @@ definitions:
     properties:
       app_name:
         type: string
+      theme_accent:
+        type: string
+      theme_accent_dark:
+        type: string
+      theme_primary:
+        type: string
+      theme_primary_dark:
+        type: string
+      theme_secondary:
+        type: string
+      theme_secondary_dark:
+        type: string
     type: object
   handlers.generalSettingsUpdateRequest:
     properties:
@@ -287,6 +299,18 @@ definitions:
       logo_dark_url:
         type: string
       logo_url:
+        type: string
+      theme_accent:
+        type: string
+      theme_accent_dark:
+        type: string
+      theme_primary:
+        type: string
+      theme_primary_dark:
+        type: string
+      theme_secondary:
+        type: string
+      theme_secondary_dark:
         type: string
       updated_at:
         type: string

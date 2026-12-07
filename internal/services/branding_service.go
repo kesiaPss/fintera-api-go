@@ -38,6 +38,18 @@ var (
 	ErrInvalidBrandingOption = errors.New("variante de logo inválida")
 )
 
+// BrandingUpdate carries the optional fields of a partial branding update.
+// Nil leaves the stored value unchanged; an empty theme color clears it.
+type BrandingUpdate struct {
+	AppName            *string
+	ThemePrimary       *string
+	ThemeSecondary     *string
+	ThemeAccent        *string
+	ThemePrimaryDark   *string
+	ThemeSecondaryDark *string
+	ThemeAccentDark    *string
+}
+
 // BrandingStorage is the subset of file storage the branding service needs
 type BrandingStorage interface {
 	UploadFromBytes(data []byte, filename, subDir string) (string, error)
@@ -80,28 +92,91 @@ func (s *BrandingService) Get(ctx context.Context) (*models.Branding, error) {
 
 // UpdateName validates and persists the application name
 func (s *BrandingService) UpdateName(ctx context.Context, name string, actorID uint) (*models.Branding, error) {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return nil, fmt.Errorf("el nombre de la aplicación es obligatorio")
-	}
-	if len([]rune(trimmed)) > 60 {
-		return nil, fmt.Errorf("el nombre de la aplicación no puede exceder 60 caracteres")
-	}
+	return s.Update(ctx, BrandingUpdate{AppName: &name}, actorID)
+}
 
+// Update applies a partial branding update: only the provided fields change,
+// theme colors are validated and normalized, and an empty theme color clears
+// it so consumers fall back to their bundled defaults.
+func (s *BrandingService) Update(ctx context.Context, input BrandingUpdate, actorID uint) (*models.Branding, error) {
 	branding, err := s.getOrCreate(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	previous := branding.AppName
-	branding.AppName = trimmed
+	previousName := branding.AppName
+	nameChanged := false
+	if input.AppName != nil {
+		trimmed, err := validateBrandingName(*input.AppName)
+		if err != nil {
+			return nil, err
+		}
+		if branding.AppName != trimmed {
+			nameChanged = true
+			branding.AppName = trimmed
+		}
+	}
+
+	themeChanged := false
+	for _, field := range []struct {
+		input  *string
+		target **string
+	}{
+		{input.ThemePrimary, &branding.ThemePrimary},
+		{input.ThemeSecondary, &branding.ThemeSecondary},
+		{input.ThemeAccent, &branding.ThemeAccent},
+		{input.ThemePrimaryDark, &branding.ThemePrimaryDark},
+		{input.ThemeSecondaryDark, &branding.ThemeSecondaryDark},
+		{input.ThemeAccentDark, &branding.ThemeAccentDark},
+	} {
+		if field.input == nil {
+			continue
+		}
+		normalized, err := models.NormalizeBrandingColor(*field.input)
+		if err != nil {
+			return nil, err
+		}
+		if !sameOptionalString(*field.target, normalized) {
+			themeChanged = true
+			*field.target = normalized
+		}
+	}
+
+	if !nameChanged && !themeChanged {
+		return branding, nil
+	}
 
 	if err := s.repo.Upsert(ctx, branding); err != nil {
 		return nil, err
 	}
 
-	s.logChange(ctx, actorID, fmt.Sprintf("Nombre actualizado de %q a %q", previous, trimmed))
+	switch {
+	case nameChanged && themeChanged:
+		s.logChange(ctx, actorID, "Nombre y paleta de marca actualizados")
+	case themeChanged:
+		s.logChange(ctx, actorID, "Paleta de tema actualizada")
+	default:
+		s.logChange(ctx, actorID, fmt.Sprintf("Nombre actualizado de %q a %q", previousName, branding.AppName))
+	}
 	return branding, nil
+}
+
+func validateBrandingName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", fmt.Errorf("el nombre de la aplicación es obligatorio")
+	}
+	if len([]rune(trimmed)) > 60 {
+		return "", fmt.Errorf("el nombre de la aplicación no puede exceder 60 caracteres")
+	}
+	return trimmed, nil
+}
+
+func sameOptionalString(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // UpdateLogo stores a new logo file for the given variant
