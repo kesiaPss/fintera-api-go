@@ -772,7 +772,7 @@ func (s *ContractService) UpdatePaymentDate(ctx context.Context, id uint, date t
 // approval). Existing payments are kept: the reservation payment created at
 // reservation time and any pending or settled payment of the same type are
 // never duplicated. It returns the reloaded contract.
-func (s *ContractService) RepairSchedule(ctx context.Context, id uint) (*models.Contract, error) {
+func (s *ContractService) RepairSchedule(ctx context.Context, id uint, actorID uint) (*models.Contract, error) {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -820,7 +820,12 @@ func (s *ContractService) RepairSchedule(ctx context.Context, id uint) (*models.
 		}
 	}
 
-	return s.repo.FindByIDWithDetails(ctx, contract.ID)
+	updated, err := s.repo.FindByIDWithDetails(ctx, contract.ID)
+	if err != nil {
+		return nil, err
+	}
+	logIgnoredError("write schedule repair audit log", s.auditSvc.Log(ctx, actorID, "REPAIR_SCHEDULE", "Contract", updated.ID, "Calendario de pagos reparado", "", ""))
+	return updated, nil
 }
 
 func (s *ContractService) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
@@ -890,7 +895,7 @@ func (s *ContractService) ResendAccountSetup(ctx context.Context, contractGUID s
 }
 
 // Approve approves a contract
-func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contract, error) {
+func (s *ContractService) Approve(ctx context.Context, id uint, actorID uint) (*models.Contract, error) {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1030,25 +1035,19 @@ func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contrac
 		return s.emailSvc.SendContractApproved(ctx, contractForEmail, highlightAmount, firstPaymentDate)
 	})
 
-	// Audit log
-	// Assuming creator/approver ID is available in context or contract.CreatorID.
-	// For now, using ApplicantUserID as a fallback if CreatorID is nil, but ideally it should be the admin performing the action.
-	// Since Approve takes context, we might extract user from context if available in middleware, but for now we log the action on the contract.
-	userID := contract.ApplicantUserID
-	if contract.CreatorID != nil {
-		userID = *contract.CreatorID
-	}
+	// Audit log: the authenticated actor (admin or collaborator) is the one
+	// performing the approval, not the applicant or the creator.
 	contractAmount := 0.0
 	if contract.Amount != nil {
 		contractAmount = *contract.Amount
 	}
-	logIgnoredError("write contract approve audit log", s.auditSvc.Log(ctx, userID, "APPROVE", "Contract", contract.ID,
+	logIgnoredError("write contract approve audit log", s.auditSvc.Log(ctx, actorID, "APPROVE", "Contract", contract.ID,
 		fmt.Sprintf("Contrato aprobado. Lote: %s, Precio: %.2f", contract.Lot.Name, contractAmount), "", ""))
 
 	return contract, nil
 }
 
-func (s *ContractService) Reject(ctx context.Context, id uint, reason string) (*models.Contract, error) {
+func (s *ContractService) Reject(ctx context.Context, id uint, reason string, actorID uint) (*models.Contract, error) {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1091,14 +1090,14 @@ func (s *ContractService) Reject(ctx context.Context, id uint, reason string) (*
 	})
 
 	// Audit log
-	logIgnoredError("write contract reject audit log", s.auditSvc.Log(ctx, contract.ApplicantUserID, "REJECT", "Contract", contract.ID,
+	logIgnoredError("write contract reject audit log", s.auditSvc.Log(ctx, actorID, "REJECT", "Contract", contract.ID,
 		fmt.Sprintf("Contrato rechazado. Razón: %s", reason), "", ""))
 
 	return contract, nil
 }
 
 // DeleteRejected deletes a rejected contract and releases the lot so it can be reserved again. Only allowed when status is rejected.
-func (s *ContractService) DeleteRejected(ctx context.Context, id uint) error {
+func (s *ContractService) DeleteRejected(ctx context.Context, id uint, actorID uint) error {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return err
@@ -1123,7 +1122,7 @@ func (s *ContractService) DeleteRejected(ctx context.Context, id uint) error {
 		logIgnoredError("release lot after deleting rejected contract", s.lotRepo.Update(ctx, lot))
 	}
 
-	logIgnoredError("write contract delete audit log", s.auditSvc.Log(ctx, contract.ApplicantUserID, "DELETE", "Contract", contract.ID,
+	logIgnoredError("write contract delete audit log", s.auditSvc.Log(ctx, actorID, "DELETE", "Contract", contract.ID,
 		fmt.Sprintf("Contrato rechazado eliminado. Lote %d liberado para nueva reserva", contract.LotID), "", ""))
 	return nil
 }

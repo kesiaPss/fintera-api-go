@@ -100,7 +100,9 @@ type mockUserRepo struct {
 	mockList            func(ctx context.Context, query *repository.ListQuery) ([]models.User, int64, error)
 	mockFindByID        func(ctx context.Context, id uint) (*models.User, error)
 	mockFindByIDs       func(ctx context.Context, ids []uint) ([]models.User, error)
+	mockCreate          func(ctx context.Context, user *models.User) error
 	mockUpdate          func(ctx context.Context, user *models.User) error
+	mockDelete          func(ctx context.Context, id uint) error
 	mockClientCount     func(ctx context.Context, creatorIDs []uint) (map[uint]int64, error)
 	mockCountByRole     func(ctx context.Context) (map[string]int64, error)
 	mockHistoricalCount func(ctx context.Context) (int64, error)
@@ -162,6 +164,20 @@ func (m *mockUserRepo) FindByID(ctx context.Context, id uint) (*models.User, err
 func (m *mockUserRepo) Update(ctx context.Context, user *models.User) error {
 	if m.mockUpdate != nil {
 		return m.mockUpdate(ctx, user)
+	}
+	return nil
+}
+
+func (m *mockUserRepo) Create(ctx context.Context, user *models.User) error {
+	if m.mockCreate != nil {
+		return m.mockCreate(ctx, user)
+	}
+	return nil
+}
+
+func (m *mockUserRepo) Delete(ctx context.Context, id uint) error {
+	if m.mockDelete != nil {
+		return m.mockDelete(ctx, id)
 	}
 	return nil
 }

@@ -158,33 +158,64 @@ predictable); when it is absent the settings decide.
 
 ## RBAC
 
-Role middleware lives in `internal/middleware/auth.go`:
+The role catalog is `admin`, `collaborator`, `seller` and `user`. The role is a
+plain string column (`users.role`, default `user`); adding `collaborator`
+requires no schema migration. Role middleware lives in
+`internal/middleware/auth.go`:
 
 - `RequireAdmin()` — `admin` only.
+- `RequireAdminOrCollaborator()` — `admin` or `collaborator` (the staff
+  operational surface).
 - `RequireRole(...)` — any listed role.
-- `RequireAdminSellerOrOwner()` — `admin`, `seller`, or the resource owner.
-- `RequireAdminOrOwner()` — `admin` or the resource owner (sellers excluded).
+- `RequireAdminSellerOrOwner()` — `admin`, `collaborator`, `seller`, or the
+  resource owner.
+- `RequireAdminOrOwner()` — `admin`, `collaborator`, or the resource owner
+  (sellers excluded). Collaborators reach the update handler, which enforces the
+  administrator/self target policy.
 
 Claimed authorization errors return `403` with `No tienes acceso a esta sección`.
+Unauthenticated requests are rejected with `401` before the role is evaluated.
 
 ### Role matrix
 
-| Capability | user | seller | admin |
-| --- | --- | --- | --- |
-| Own profile / password / locale / picture | yes | yes | yes |
-| Own contracts and payments | yes | yes | yes |
-| Create/update contracts | yes (own flow) | yes | yes |
-| Upload/download own receipts | yes | yes | yes |
-| List users | no | yes | yes |
-| Create users | no | yes | yes |
-| View all contracts/payments/projects/lots | no | yes | yes |
-| Analytics, reports, audits, seller dashboard | no | yes | yes |
-| Delete/toggle/restore users | no | no | yes |
-| Seller client portfolio (`GET /users/:id/clients`, reassign) | no | no | yes |
-| Approve/reject/cancel/reopen/capital repayment contracts | no | no | yes |
-| Approve/reject/undo payments | no | no | yes |
-| Create/update/delete projects and lots | no | no | yes |
-| Job status | no | no | yes |
+| Capability | user | seller | collaborator | admin |
+| --- | --- | --- | --- | --- |
+| Own profile / password / locale / picture | yes | yes | yes | yes |
+| Own contracts and payments | yes | yes | yes | yes |
+| Create/update contracts | yes (own flow) | yes | yes | yes |
+| Upload/download own receipts | yes | yes | yes | yes |
+| List users | no | yes | yes | yes |
+| Create users | no | yes (`user` only) | yes (`user`, `seller`, `collaborator`) | yes (any role) |
+| View all contracts/payments/projects/lots | no | yes | yes | yes |
+| Non-commission reports | no | yes | yes | yes |
+| Analytics, audits, seller dashboard | no | yes | no | yes |
+| Commissions rules/exceptions/credits/payout/reports | no | read rules/own credits; commission reports | no | yes |
+| Delete/toggle users | no | no | non-administrator, not self | yes |
+| Restore users / override score | no | no | no | yes |
+| Seller client portfolio (`GET /users/:id/clients`, reassign) | no | no | yes | yes |
+| Approve/reject/cancel/capital repayment contracts | no | no | yes | yes |
+| Approve/reject/undo payments | no | no | yes | yes |
+| Create/update/delete projects, lots, media and instructions | no | no | yes | yes |
+| Branding and general settings writes | no | no | yes | yes |
+| Job status / assignment backfill | no | no | no | yes |
+
+The collaborator is deliberately excluded from the **Auditoría**, **Analytics**
+and **Comisiones** modules. Those routes stay in the administrator or
+administrator/seller groups; the frontend hides them, but the API returns `403`.
+
+User-account rules enforced by `UserHandler`:
+
+- An administrator may create any role. A collaborator may create `user`,
+  `seller` and `collaborator` accounts but never an administrator. A seller may
+  create only `user`. Unknown roles are rejected with `422`.
+- A collaborator may edit the profile and email of a non-administrator, but
+  cannot change a role or status, reset another user's password, or target an
+  administrator. Role changes and password resets stay administrator-only.
+- A collaborator may delete or toggle non-administrator users but cannot act on
+  an administrator or on their own account. Deletion keeps its `409` response
+  when the user has active contracts.
+- A collaborator may send `seller_id` when creating a client; the seller must
+  exist, be a seller and be active.
 
 ## Route reference
 
@@ -192,20 +223,40 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 
 | Method | Path |
 | --- | --- |
+| `POST` | `/users/:user_id/restore` |
+| `PATCH` | `/users/:user_id/score` |
+| `GET` | `/jobs/status` |
+| `POST` | `/assignments/backfill` |
+| `PUT` | `/commissions/rules` |
+| `GET` | `/commissions/exceptions` |
+| `POST` | `/commissions/exceptions` |
+| `DELETE` | `/commissions/exceptions/:id` |
+| `POST` | `/commissions/credits/:id/apply` |
+| `PATCH` | `/contracts/:guid/commission/pay` |
+| `GET` | `/contracts/:guid/commission/payout-preview` |
+| `POST` | `/historical_sales/:id/validate` |
+| `POST` | `/historical_sales/:id/reject` |
+
+### Admin or collaborator (`RequireAdminOrCollaborator`)
+
+| Method | Path |
+| --- | --- |
 | `DELETE` | `/users/:user_id` |
 | `PUT` | `/users/:user_id/toggle_status` |
-| `POST` | `/users/:user_id/restore` |
 | `GET` | `/users/clients` |
 | `GET` | `/users/:user_id/clients` |
 | `POST` | `/users/:user_id/clients/reassign` |
-| `GET` | `/users/:user_id/identity_documents` |
 | `POST` | `/users/:user_id/identity_documents` |
 | `DELETE` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id` |
 | `POST` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id/approve` |
 | `POST` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id/reject` |
 | `POST` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id/cancel` |
-| `POST` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id/reopen` |
+| `POST` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id/schedule/repair` |
 | `POST` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id/capital_repayment` |
+| `GET` | `/contracts/:guid/assignments` |
+| `POST` | `/contracts/:guid/assignments` |
+| `POST` | `/contracts/:guid/reminder` |
+| `POST` | `/contracts/:guid/identity_documents` |
 | `POST` | `/payments/:payment_id/approve` |
 | `POST` | `/payments/:payment_id/reject` |
 | `POST` | `/payments/:payment_id/undo` |
@@ -218,18 +269,24 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | `POST` | `/projects/:project_id/publish` |
 | `POST` | `/projects/:project_id/unpublish` |
 | `POST` | `/projects/import` |
+| `GET` | `/projects/import/template` |
 | `POST` | `/projects/:project_id/lots` |
 | `PUT` | `/projects/:project_id/lots/:lot_id` |
 | `DELETE` | `/projects/:project_id/lots/:lot_id` |
-| `GET` | `/jobs/status` |
 | `PUT` | `/branding` |
 | `POST` | `/branding/logo` |
 | `DELETE` | `/branding/logo` |
-| `PATCH` | `/contracts/:guid/commission/pay` |
-| `GET` | `/contracts/:guid/commission/payout-preview` |
-| `POST` | `/commissions/credits/:id/apply` |
+| `PUT` | `/settings` |
+| `GET`/`POST` | `/projects/:project_id/drawings` |
+| `PATCH`/`DELETE` | `/drawings/:drawing_id` |
+| `GET`/`POST` | `/projects/:project_id/photos` |
+| `PATCH`/`DELETE` | `/project-photos/:photo_id` |
+| `GET`/`POST` | `/projects/:project_id/lots/:lot_id/photos` |
+| `PATCH`/`DELETE` | `/photos/:photo_id` |
+| `GET`/`POST` | `/projects/:project_id/payment-instructions` |
+| `PATCH`/`DELETE` | `/projects/:project_id/payment-instructions/:instruction_id` |
 
-### Admin, seller, or owner (`RequireAdminSellerOrOwner`)
+### Admin, collaborator, seller, or owner (`RequireAdminSellerOrOwner`)
 
 | Method | Path |
 | --- | --- |
@@ -238,20 +295,31 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | `GET` | `/users/:user_id/payments` |
 | `GET` | `/users/:user_id/payment_history` |
 | `GET` | `/users/:user_id/summary` |
+| `GET` | `/users/:user_id/notifications` |
+| `GET` | `/users/:user_id/promise_contract_pdf` |
+| `GET` | `/users/:user_id/customer_record_pdf` |
+| `GET` | `/users/:user_id/balance_pdf` |
 
-### Admin or seller (`RequireRole("admin", "seller")`)
+### Admin, collaborator, or owner (`RequireAdminOrOwner`)
+
+`PUT /users/:user_id` admits administrators and collaborators for any target and
+owners for their own profile. Collaborators still cannot change a role or
+status, reset a password, or edit an administrator.
+
+### Admin, collaborator, or seller (`RequireRole("admin", "collaborator", "seller")`)
 
 | Method | Path |
 | --- | --- |
 | `GET` | `/users` |
+| `GET` | `/users/stats` |
 | `POST` | `/users` |
+| `GET` | `/sellers` |
 | `GET` | `/contracts` |
 | `GET` | `/contracts/stats` |
 | `GET` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id` |
 | `GET` | `/projects/:project_id/lots/:lot_id/contracts/:contract_id/ledger` |
 | `GET` | `/users/:user_id/identity_documents` |
 | `GET` | `/contracts/:guid/identity_documents` |
-| `POST` | `/contracts/:guid/identity_documents` |
 | `GET` | `/contracts/:guid/legacy_documents/:document_id/content` |
 | `GET` | `/payments` |
 | `GET` | `/payments/statistics` |
@@ -263,13 +331,7 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | `GET` | `/projects/:project_id` |
 | `GET` | `/projects/:project_id/lots` |
 | `GET` | `/projects/:project_id/lots/:lot_id` |
-| `GET` | `/analytics/overview` |
-| `GET` | `/analytics/distribution` |
-| `GET` | `/analytics/performance` |
-| `GET` | `/analytics/sellers` |
-| `GET` | `/reports/commissions` |
 | `GET` | `/reports/operations_export` |
-| `GET` | `/reports/commissions_export` |
 | `GET` | `/reports/overdue_export` |
 | `GET` | `/reports/income_flow_export` |
 | `GET` | `/reports/user_balance_pdf` |
@@ -277,8 +339,37 @@ Claimed authorization errors return `403` with `No tienes acceso a esta sección
 | `GET` | `/reports/user_rescission_contract_pdf` |
 | `GET` | `/reports/user_information_pdf` |
 | `GET` | `/reports/customer_record_pdf` |
+
+### Admin or seller (`RequireRole("admin", "seller")`)
+
+| Method | Path |
+| --- | --- |
+| `GET` | `/assignments/pending` |
+| `POST` | `/assignments/:id/accept` |
+| `POST` | `/assignments/:id/reject` |
+| `GET` | `/vendedor/referrals` |
+| `GET` | `/vendedor/referrals/reservations` |
+| `GET` | `/commissions/rules` |
+| `GET` | `/commissions/credits` |
+| `GET` | `/historical_sales` |
+| `GET` | `/historical_sales/:id` |
+| `POST` | `/historical_sales` |
+| `PUT` | `/historical_sales/:id` |
+| `POST` | `/historical_sales/import` |
+| `GET` | `/historical_sales/import/template` |
+| `POST` | `/historical_sales/:id/evidence` |
+| `GET` | `/historical_sales/:id/evidence` |
+| `GET` | `/analytics/overview` |
+| `GET` | `/analytics/distribution` |
+| `GET` | `/analytics/performance` |
+| `GET` | `/analytics/sellers` |
+| `GET` | `/reports/commissions` |
+| `GET` | `/reports/commissions_export` |
 | `GET` | `/dashboard/seller` |
 | `GET` | `/audits` |
+
+Collaborators receive `403` on every administrator-only group above and on the
+seller workspace group; sellers keep their historical access.
 
 #### Analytics responses
 

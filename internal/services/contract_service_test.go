@@ -775,7 +775,7 @@ func TestContractService_Reject(t *testing.T) {
 		return l.Status == models.LotStatusAvailable
 	})).Return(nil)
 
-	result, err := service.Reject(ctx, 1, "Bad credit")
+	result, err := service.Reject(ctx, 1, "Bad credit", 1)
 
 	assert.NoError(t, err)
 	assert.Equal(t, models.ContractStatusRejected, result.Status)
@@ -1170,7 +1170,7 @@ func TestContractService_Approve(t *testing.T) {
 	lotRepo.On("FindByID", ctx, uint(1)).Return(&models.Lot{ID: 1}, nil)
 	lotRepo.On("Update", ctx, mock.AnythingOfType("*models.Lot")).Return(nil)
 
-	approved, err := service.Approve(ctx, 1)
+	approved, err := service.Approve(ctx, 1, 1)
 
 	assert.NoError(t, err)
 	assert.Equal(t, models.ContractStatusApproved, approved.Status)
@@ -1219,7 +1219,7 @@ func TestContractService_Approve_KeepsExistingReservation(t *testing.T) {
 	lotRepo.On("FindByID", ctx, uint(1)).Return(&models.Lot{ID: 1}, nil)
 	lotRepo.On("Update", ctx, mock.AnythingOfType("*models.Lot")).Return(nil)
 
-	_, err := service.Approve(ctx, 1)
+	_, err := service.Approve(ctx, 1, 1)
 
 	assert.NoError(t, err)
 	assert.NotContains(t, createdTypes, models.PaymentTypeReservation,
@@ -1235,7 +1235,7 @@ func TestContractService_Approve_RejectsInvalidState(t *testing.T) {
 	contract := &models.Contract{ID: 1, Status: models.ContractStatusApproved, Amount: &amount}
 	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
 
-	_, err := service.Approve(ctx, 1)
+	_, err := service.Approve(ctx, 1, 1)
 
 	assert.ErrorContains(t, err, "cannot approve contract")
 	paymentRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
@@ -1265,7 +1265,7 @@ func TestContractService_Approve_PropagatesLedgerError(t *testing.T) {
 		return entry.EntryType == models.EntryTypeInitial && entry.Amount == -amount
 	})).Return(errors.New("ledger unavailable"))
 
-	_, err := service.Approve(ctx, 1)
+	_, err := service.Approve(ctx, 1, 1)
 
 	assert.ErrorContains(t, err, "failed to create initial ledger entry")
 	paymentRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
@@ -1352,7 +1352,7 @@ func TestContractService_RepairSchedule_CreatesMissingPayments(t *testing.T) {
 		}).
 		Return(nil)
 
-	_, err := service.RepairSchedule(ctx, 1)
+	_, err := service.RepairSchedule(ctx, 1, 1)
 
 	assert.NoError(t, err)
 	assert.Equal(t, []string{models.PaymentTypeDownPayment, models.PaymentTypeFull}, createdTypes)
@@ -1368,7 +1368,7 @@ func TestContractService_RepairSchedule_RejectsNonApproved(t *testing.T) {
 	contract := &models.Contract{ID: 1, Status: models.ContractStatusPending}
 	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
 
-	_, err := service.RepairSchedule(ctx, 1)
+	_, err := service.RepairSchedule(ctx, 1, 1)
 
 	assert.ErrorContains(t, err, "contrato aprobado")
 }
@@ -1393,7 +1393,7 @@ func TestContractService_Approve_ScheduleFailureKeepsStatus(t *testing.T) {
 	}
 	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
 
-	_, err := service.Approve(ctx, 1)
+	_, err := service.Approve(ctx, 1, 1)
 
 	assert.ErrorContains(t, err, "failed to generate payment schedule")
 	assert.Equal(t, models.ContractStatusSubmitted, contract.Status, "the status must not move before the schedule exists")
@@ -1436,7 +1436,7 @@ func TestContractService_Approve_BankWithoutDateGetsProvisional(t *testing.T) {
 	lotRepo.On("FindByID", ctx, uint(1)).Return(&models.Lot{ID: 1}, nil)
 	lotRepo.On("Update", ctx, mock.AnythingOfType("*models.Lot")).Return(nil)
 
-	approved, err := service.Approve(ctx, 1)
+	approved, err := service.Approve(ctx, 1, 1)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, approved.MaxPaymentDate, "the provisional bank date must be stored")
@@ -1519,7 +1519,7 @@ func TestContractService_DeleteRejected(t *testing.T) {
 		return l.Status == models.LotStatusAvailable
 	})).Return(nil)
 
-	err := service.DeleteRejected(ctx, 1)
+	err := service.DeleteRejected(ctx, 1, 1)
 
 	assert.NoError(t, err)
 	contractRepo.AssertExpectations(t)
@@ -1535,7 +1535,7 @@ func TestContractService_DeleteRejected_RejectsOtherStates(t *testing.T) {
 	contract := &models.Contract{ID: 1, Status: models.ContractStatusPending}
 	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
 
-	err := service.DeleteRejected(ctx, 1)
+	err := service.DeleteRejected(ctx, 1, 1)
 
 	assert.ErrorContains(t, err, "rechazado")
 	paymentRepo.AssertNotCalled(t, "DeleteByContract", mock.Anything, mock.Anything)

@@ -324,7 +324,8 @@ func (h *PaymentHandler) UploadReceipt(c *gin.Context) {
 	if role, exists := c.Get("userRole"); exists {
 		currentUserRole = role.(string)
 	}
-	canUpload := currentUserRole == "admin" || currentUserRole == "seller" ||
+	canUpload := currentUserRole == models.RoleAdmin || currentUserRole == models.RoleCollaborator ||
+		currentUserRole == models.RoleSeller ||
 		(payment.Contract.ID != 0 && payment.Contract.ApplicantUserID == currentUserID)
 	if !canUpload {
 		c.JSON(http.StatusForbidden, gin.H{"error": "No tienes permiso para subir comprobante a este pago"})
@@ -465,8 +466,8 @@ func (h *PaymentHandler) DownloadReceipt(c *gin.Context) {
 		return
 	}
 
-	// Allow if admin or seller
-	if currentUserRole == "admin" || currentUserRole == "seller" {
+	// Allow staff (admin, collaborator or seller)
+	if currentUserRole == models.RoleAdmin || currentUserRole == models.RoleCollaborator || currentUserRole == models.RoleSeller {
 		c.File(fullPath)
 		return
 	}

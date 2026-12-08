@@ -184,7 +184,7 @@ func clientCountFor(counts map[uint]int64, user *models.User) *int64 {
 }
 
 // @Summary User statistics
-// @Description Count active users grouped by role.
+// @Description Count active users grouped by role, including collaborators.
 // @Tags Users
 // @Produce json
 // @Success 200 {object} map[string]interface{}
@@ -206,11 +206,12 @@ func (h *UserHandler) Stats(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"total":      total,
-		"admin":      counts["admin"],
-		"seller":     counts["seller"],
-		"user":       counts["user"],
-		"historical": historical,
+		"total":        total,
+		"admin":        counts[models.RoleAdmin],
+		"collaborator": counts[models.RoleCollaborator],
+		"seller":       counts[models.RoleSeller],
+		"user":         counts[models.RoleUser],
+		"historical":   historical,
 	})
 }
 
@@ -222,7 +223,7 @@ func (h *UserHandler) Stats(c *gin.Context) {
 // @Param page query int false "Page number" default(1)
 // @Param per_page query int false "Items per page" default(20)
 // @Param search_term query string false "Search by name or email"
-// @Param role query string false "Filter by role"
+// @Param role query string false "Filter by role (admin, collaborator, seller, user)"
 // @Param status query string false "Filter by status"
 // @Param historical query string false "Set to 1 to list only historical clients"
 // @Success 200 {object} map[string]interface{}
@@ -456,12 +457,12 @@ type CreateUserRequest struct {
 	RTN            string `json:"rtn"`
 	Address        string `json:"address"`
 	// SellerID registers the client in that seller's portfolio instead of the
-	// caller's. Admin only: the seller clients page sends it on "Nuevo cliente".
+	// caller's. Admins and collaborators use it on "Nuevo cliente".
 	SellerID uint `json:"seller_id"`
 }
 
 // @Summary Create User
-// @Description Create a new user
+// @Description Create a new user. Admins may create any role; collaborators may create user, seller and collaborator accounts; sellers may create only users.
 // @Tags Users
 // @Accept json
 // @Produce json
@@ -524,19 +525,33 @@ func (h *UserHandler) Create(c *gin.Context) {
 		return
 	}
 
-	creatorRole := middleware.GetUserRole(c)
-	if creatorRole == "seller" && req.Role != "user" && req.Role != "" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Los vendedores solo pueden crear usuarios con rol 'user'"})
+	creatorRole := strings.ToLower(middleware.GetUserRole(c))
+	requestedRole := strings.ToLower(strings.TrimSpace(req.Role))
+	if requestedRole != "" && !models.IsValidRole(requestedRole) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Rol inválido"})
 		return
 	}
+	switch creatorRole {
+	case models.RoleSeller:
+		if requestedRole != "" && requestedRole != models.RoleUser {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Los vendedores solo pueden crear usuarios con rol 'user'"})
+			return
+		}
+	case models.RoleCollaborator:
+		if requestedRole == models.RoleAdmin {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Los colaboradores no pueden crear administradores"})
+			return
+		}
+	}
+	req.Role = requestedRole
 
 	creatorID := middleware.GetUserID(c)
 	ownerID := creatorID
-	// An admin registering a client on behalf of a seller puts it in that
-	// seller's portfolio, because only sellers own clients.
+	// An admin or collaborator registering a client on behalf of a seller puts
+	// it in that seller's portfolio, because only sellers own clients.
 	if req.SellerID > 0 {
-		if creatorRole != "admin" {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Solo un administrador puede asignar el vendedor de un cliente"})
+		if creatorRole != models.RoleAdmin && creatorRole != models.RoleCollaborator {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Solo un administrador o colaborador puede asignar el vendedor de un cliente"})
 			return
 		}
 		seller, err := h.userService.FindByID(c.Request.Context(), req.SellerID)
@@ -568,7 +583,7 @@ func (h *UserHandler) Create(c *gin.Context) {
 }
 
 // @Summary Update User
-// @Description Update user details (admin: any field; owner: full_name, phone, address, locale, identity, rtn, email_notifications only)
+// @Description Update user details. Admins may change any field. Collaborators may edit non-administrator profiles but cannot change roles, reset passwords or target administrators. Owners may edit their own profile fields.
 // @Tags Users
 // @Accept json
 // @Produce json
@@ -586,13 +601,21 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
+	actorRole := strings.ToLower(middleware.GetUserRole(c))
+	isAdmin := actorRole == models.RoleAdmin
+	isCollaborator := actorRole == models.RoleCollaborator
+
+	// A collaborator never edits an administrator account.
+	if isCollaborator && user.IsAdmin() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "No tienes permiso para modificar a un administrador"})
+		return
+	}
+
 	var req map[string]interface{}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	isAdmin := middleware.IsAdmin(c)
 
 	// Admins can reset another user's password from the edit form. The password
 	// arrives in the same PUT payload as the profile fields, so validate it
@@ -635,14 +658,22 @@ func (h *UserHandler) Update(c *gin.Context) {
 		user.EmailNotifications = v
 	}
 
-	// Only admin may change role, status, or email
+	// Only admin may change role or status. Admins and collaborators may edit
+	// the email of a non-administrator profile.
 	if isAdmin {
 		if v, ok := req["role"].(string); ok {
-			user.Role = v
+			normalized := strings.ToLower(strings.TrimSpace(v))
+			if !models.IsValidRole(normalized) {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Rol inválido"})
+				return
+			}
+			user.Role = normalized
 		}
 		if v, ok := req["status"].(string); ok {
 			user.Status = v
 		}
+	}
+	if isAdmin || isCollaborator {
 		if v, ok := req["email"].(string); ok {
 			user.Email = v
 		}
@@ -664,6 +695,16 @@ func (h *UserHandler) Update(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"user": user.ToResponse(), "message": "Usuario actualizado exitosamente"})
 }
 
+// collaboratorTargetForbidden reports whether a collaborator must be blocked
+// from acting on a user. Collaborators may not act on administrators or on
+// their own account.
+func collaboratorTargetForbidden(actorRole string, actorID uint, target *models.User) bool {
+	if strings.ToLower(actorRole) != models.RoleCollaborator || target == nil {
+		return false
+	}
+	return target.IsAdmin() || target.ID == actorID
+}
+
 // @Summary Delete User
 // @Description Soft delete a user
 // @Tags Users
@@ -676,6 +717,14 @@ func (h *UserHandler) Update(c *gin.Context) {
 func (h *UserHandler) Delete(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("user_id"), 10, 32)
 	actorID := middleware.GetUserID(c)
+	actorRole := middleware.GetUserRole(c)
+	if strings.ToLower(actorRole) == models.RoleCollaborator {
+		if target, err := h.userService.FindByID(c.Request.Context(), uint(id)); err == nil &&
+			collaboratorTargetForbidden(actorRole, actorID, target) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "No tienes permiso para eliminar a este usuario"})
+			return
+		}
+	}
 	if err := h.userService.Delete(c.Request.Context(), uint(id), actorID); err != nil {
 		status := http.StatusUnprocessableEntity
 		if err.Error() == "cannot delete user with active contracts" {
@@ -699,6 +748,14 @@ func (h *UserHandler) Delete(c *gin.Context) {
 func (h *UserHandler) ToggleStatus(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("user_id"), 10, 32)
 	actorID := middleware.GetUserID(c)
+	actorRole := middleware.GetUserRole(c)
+	if strings.ToLower(actorRole) == models.RoleCollaborator {
+		if target, err := h.userService.FindByID(c.Request.Context(), uint(id)); err == nil &&
+			collaboratorTargetForbidden(actorRole, actorID, target) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "No tienes permiso para cambiar el estado de este usuario"})
+			return
+		}
+	}
 	user, err := h.userService.ToggleStatus(c.Request.Context(), uint(id), actorID)
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
@@ -734,8 +791,14 @@ func (h *UserHandler) ChangePassword(c *gin.Context) {
 	currentUserID := middleware.GetUserID(c)
 	currentUserRole := middleware.GetUserRole(c)
 
+	// Password resets for another account stay administrator-only.
+	if currentUserRole == models.RoleCollaborator && uint(id) != currentUserID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "No tienes permiso para restablecer la contraseña de otro usuario"})
+		return
+	}
+
 	// If admin is changing another user's password, force change without old password
-	if currentUserRole == "admin" && uint(id) != currentUserID {
+	if currentUserRole == models.RoleAdmin && uint(id) != currentUserID {
 		if err := h.userService.ForceChangePassword(c.Request.Context(), uint(id), req.NewPassword, currentUserID); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 			return
@@ -968,7 +1031,7 @@ func (h *UserHandler) authorizedContract(c *gin.Context) (*models.Contract, bool
 	}
 
 	role := strings.ToLower(middleware.GetUserRole(c))
-	if role == "admin" || role == "seller" {
+	if role == models.RoleAdmin || role == models.RoleCollaborator || role == models.RoleSeller {
 		return contract, true
 	}
 	if contract.ApplicantUserID != uint(userID) {
