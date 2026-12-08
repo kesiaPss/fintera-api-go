@@ -153,6 +153,32 @@ target). Files use numeric prefixes (`01_seeds.sql`,
 `02_overdue_contract_seed.sql`) so dependent seeds run after the base seed.
 The Docker image also runs seeds on container start.
 
+### Demo data flags
+
+The `seed` target passes two psql flags to every seed file, both defaulting to
+`0`:
+
+- `SEED_DEMO_DATA=1` enables the demo inserts in `01_seeds.sql` (demo sellers,
+  clients, projects, lots, contracts, payment instructions, notifications) and
+  `02_overdue_contract_seed.sql`. The admin bootstrap account
+  (`admin@example.com`, password `password123` — change it before go-live) is
+  always inserted because a fresh database needs a login.
+- `PURGE_DEMO_DATA=1` runs `99_purge_demo_data.sql`, which deletes the known
+  demo records (seed users, projects, lots, contracts and their children) in
+  FK-safe order while keeping every admin user. It is scoped to the seed
+  identifiers, so real data entered afterwards survives, and idempotent.
+
+Production keeps both flags unset: container restarts never re-create demo
+data, and go-live cleanup is explicit:
+
+```bash
+# Local development with sample data
+SEED_DEMO_DATA=1 make seed
+
+# Go-live cleanup (run pg_dump first!)
+PURGE_DEMO_DATA=1 make seed
+```
+
 Local migration state is tracked by golang-migrate in the database.
 
 ## Background jobs

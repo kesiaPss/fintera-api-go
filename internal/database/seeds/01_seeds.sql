@@ -1,16 +1,35 @@
--- Enhanced Seed Data for FinteraAPI - Realistic Contract Data
+-- Seed Data for FinteraAPI
 -- Password for all users: "password123"
 --
 -- IDEMPOTENT: Safe to run on every deployment. Uses ON CONFLICT / WHERE NOT EXISTS
 -- so existing data is never duplicated.
+--
+-- FEATURE FLAGS: the admin bootstrap account below is always inserted; every
+-- other section (demo sellers, clients, projects, lots, contracts, payment
+-- instructions, notifications) is gated behind the SEED_DEMO_DATA flag that
+-- `make seed` passes to psql (default 0 = demo data is NOT inserted).
+-- See docs/guides/development.md.
 
 -- ============================================
--- 1. USERS
+-- 1. ADMIN BOOTSTRAP (always inserted)
 -- ============================================
 
 INSERT INTO users (email, encrypted_password, role, full_name, phone, identity, rtn, credit_score, confirmed_at, status, created_at, updated_at)
-VALUES 
-('admin@example.com', '$2a$10$fztkch9sFwGAczx1lOpDBeDGqgR//wM.WcHKp08mA3OC1Db9ufW9i', 'admin', 'Administrador', '+50431848112', '0000000000000', '00000000000000', 100, NOW(), 'active', NOW(), NOW()),
+VALUES ('admin@example.com', '$2a$10$fztkch9sFwGAczx1lOpDBeDGqgR//wM.WcHKp08mA3OC1Db9ufW9i', 'admin', 'Administrador', '+50431848112', '0000000000000', '00000000000000', 100, NOW(), 'active', NOW(), NOW())
+ON CONFLICT (email) DO NOTHING;
+
+-- ============================================
+-- DEMO DATA (only inserted when SEED_DEMO_DATA=1)
+-- ============================================
+
+\if :seed_demo_data
+
+-- ============================================
+-- 2. DEMO USERS (sellers and clients)
+-- ============================================
+
+INSERT INTO users (email, encrypted_password, role, full_name, phone, identity, rtn, credit_score, confirmed_at, status, created_at, updated_at)
+VALUES
 ('vendedor@example.com', '$2a$10$fztkch9sFwGAczx1lOpDBeDGqgR//wM.WcHKp08mA3OC1Db9ufW9i', 'seller', 'Juan Perez', '+50498586221', '0506199100444', '05061991004441', 85, NOW(), 'active', NOW(), NOW()),
 ('cristofer@gmail.com', '$2a$10$fztkch9sFwGAczx1lOpDBeDGqgR//wM.WcHKp08mA3OC1Db9ufW9i', 'seller', 'Cristofer Hernandez', '7863346828', '0412199500777', '04121995007771', 92, NOW(), 'active', NOW(), NOW()),
 ('alexander.ramos@example.com', '$2a$10$fztkch9sFwGAczx1lOpDBeDGqgR//wM.WcHKp08mA3OC1Db9ufW9i', 'user', 'Alexander Ramos', '98765432', '0304199200567', '03041992005671', 88, NOW(), 'active', NOW(), NOW()),
@@ -369,3 +388,5 @@ WHERE NOT EXISTS (
     WHERE title = 'Contrato aprobado' 
     AND message = 'Tu solicitud de contrato ha sido aprobada'
 );
+
+\endif

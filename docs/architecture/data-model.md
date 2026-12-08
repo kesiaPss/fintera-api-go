@@ -393,3 +393,23 @@ Run with `make seed`, or use `make drop-db-seed-migrate` to recreate a local
 database. Seeds run through `psql -v ON_ERROR_STOP=1`, so any failing
 statement aborts the target instead of silently continuing. The Docker image
 runs `make migrate-up && make seed` on start.
+
+### Demo data flags
+
+The `seed` target passes `seed_demo_data` and `purge_demo_data` psql variables
+(both default `0`), which the seed files check with `\if` conditionals:
+
+- With the flags unset, only the admin bootstrap account is inserted — the
+  intended go-live state. `01_seeds.sql` gates its demo sections (sellers,
+  clients, projects, lots, contracts, payment instructions, notifications)
+  behind `SEED_DEMO_DATA`, and `02_overdue_contract_seed.sql` is skipped
+  entirely without the flag.
+- `SEED_DEMO_DATA=1 make seed` restores the full demo dataset for local
+  development.
+- `99_purge_demo_data.sql` (gated behind `PURGE_DEMO_DATA`) deletes the demo
+  records in FK-safe order — credit applications, commission rows,
+  assignments, historical sales, audit logs, ledger entries, payments,
+  contracts, lots, projects, then the demo users — keeping every admin. It is
+  scoped to the seed identifiers (seed emails and project GUIDs) and
+  idempotent. Run `PURGE_DEMO_DATA=1 make seed` to clean an environment after
+  taking a backup.

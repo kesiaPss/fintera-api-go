@@ -35,7 +35,10 @@ make migrate-up && make seed && ./main
 Implications:
 
 - Migrations run on every container start.
-- Seeds run on every container start and must remain idempotent.
+- Seeds run on every container start and must remain idempotent. Demo seed data
+  is opt-in through `SEED_DEMO_DATA` (default `0`), so container starts insert
+  nothing beyond the admin bootstrap account. To remove demo data from an
+  environment, run `PURGE_DEMO_DATA=1 make seed` after backing up (`pg_dump`).
 - The API runs pending registered backfills asynchronously at startup. Each task
   is recorded in `backfill_runs` and skipped after a successful run for its
   version, so repeated starts are cheap.
