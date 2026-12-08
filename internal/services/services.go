@@ -39,6 +39,7 @@ type Services struct {
 	HistoricalSale *HistoricalSaleService
 	// IdentityDocument serves the DNI and the RTN of a person.
 	IdentityDocument *IdentityDocumentService
+	SocialPreview    *SocialPreviewService
 }
 
 // NewServices creates all service instances
@@ -102,6 +103,8 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 	)
 	contractSvc.SetIdentityDocumentService(identityDocumentSvc)
 
+	brandingSvc := NewBrandingService(repos.Branding, storage, auditSvc)
+
 	return &Services{
 		Auth:             NewAuthService(repos.User, repos.RefreshToken, cfg),
 		User:             userSvc,
@@ -117,7 +120,7 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 		Analytics:        analyticsSvc,
 		ReportExport:     reportExportSvc,
 		Job:              jobSvc,
-		Branding:         NewBrandingService(repos.Branding, storage, auditSvc),
+		Branding:         brandingSvc,
 		Settings:         settingsSvc,
 		Public:           NewPublicCatalogService(repos.Project, repos.Lot, repos.Instructions),
 		Media:            NewMediaService(repos.Drawings, repos.ProjectPhoto, repos.LotPhoto, repos.Project, repos.Lot, storage, auditSvc),
@@ -129,5 +132,6 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 		Commission:       commissionSvc,
 		HistoricalSale:   historicalSvc,
 		IdentityDocument: identityDocumentSvc,
+		SocialPreview:    NewSocialPreviewService(brandingSvc, referralSvc, cfg),
 	}
 }

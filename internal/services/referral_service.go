@@ -98,6 +98,21 @@ func (s *ReferralService) ResolveVisit(ctx context.Context, guid, path, ip, user
 	return seller, s.SignAttribution(guid, now), nil
 }
 
+// ResolveSellerForPreview returns the active seller for a referral GUID
+// without recording a visit. Social preview generation uses it so crawler
+// requests never inflate visit metrics.
+func (s *ReferralService) ResolveSellerForPreview(ctx context.Context, guid string) (*models.User, error) {
+	guid = strings.TrimSpace(guid)
+	if guid == "" {
+		return nil, ErrReferralNotFound
+	}
+	seller, err := s.sellers.FindActiveByReferralGUID(ctx, guid)
+	if err != nil || seller == nil {
+		return nil, ErrReferralNotFound
+	}
+	return seller, nil
+}
+
 // ResolveAttribution returns the seller referenced by an explicit GUID or by a
 // valid signed attribution cookie. Invalid or expired values are ignored.
 func (s *ReferralService) ResolveAttribution(ctx context.Context, explicitGUID, cookieValue string, now time.Time) (*models.User, string, error) {

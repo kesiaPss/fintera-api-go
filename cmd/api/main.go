@@ -266,6 +266,12 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 		// Branding (public read; writes are admin-only below)
 		v1.GET("/branding", h.Branding.Show)
 
+		// Social link previews: the SPA nginx layers proxy social-crawler user
+		// agents here so WhatsApp and friends get the branded Open Graph card.
+		// Read-only on referrals; 120 req/min per IP.
+		v1.GET("/social-preview", middleware.RateLimit(120, time.Minute), h.SocialPreview.Show)
+		v1.GET("/social-default-logo", h.SocialPreview.DefaultLogo)
+
 		// General settings (public read; writes are admin-only below)
 		v1.GET("/settings", h.Settings.Show)
 

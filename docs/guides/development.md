@@ -89,6 +89,7 @@ Source: `internal/config/config.go`.
 | `ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
 | `APP_URL` | `https://fintera.securexapp.com` | Used in internal/admin email links |
 | `PORTAL_URL` | `https://portal.fintera.app` | Customer portal origin for email deep links (`/reserva/:guid/seguimiento`, `/mis-reservas`) |
+| `PUBLIC_BASE_URL` | unset | API public origin (e.g. `https://api.famahn.com`) used to absolutize upload URLs in social preview cards (`GET /api/v1/social-preview`). When unset, the endpoint derives the origin from `X-Forwarded-Proto`/`X-Forwarded-Host` |
 | `RESEND_API_KEY` | empty | Email is disabled without it |
 | `FROM_EMAIL` | `noreply@fintera.app` | Sender address (must be verified in Resend; use `onboarding@resend.dev` for testing) |
 | `ENABLE_EMAIL_NOTIFICATIONS` | `false` | Global email switch |

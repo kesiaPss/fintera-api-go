@@ -6502,6 +6502,75 @@ const docTemplate = `{
                 }
             }
         },
+        "/social-default-logo": {
+            "get": {
+                "description": "Serve the bundled default logo for og:image when branding has none. Public.",
+                "produces": [
+                    "image/png"
+                ],
+                "tags": [
+                    "SocialPreview"
+                ],
+                "summary": "Social preview default logo",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    }
+                }
+            }
+        },
+        "/social-preview": {
+            "get": {
+                "description": "Render the Open Graph HTML card for shared links. Public; the SPA nginx layers proxy social-crawler user agents here. Branding drives the title and image; a valid referral GUID personalizes the card with the seller name without recording a visit.",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "SocialPreview"
+                ],
+                "summary": "Social link preview",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Requesting SPA: ui (default) or portal",
+                        "name": "app",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Shared client-side route, used for og:url",
+                        "name": "path",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Seller referral GUID for a personalized card",
+                        "name": "referral",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "HTML card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/users": {
             "get": {
                 "security": [

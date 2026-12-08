@@ -49,6 +49,11 @@ type Config struct {
 	AppURL    string
 	PortalURL string
 
+	// PublicBaseURL is the API's public origin (e.g. https://api.example.com),
+	// used to absolutize relative upload URLs in social preview cards. When
+	// unset, the handler falls back to the forwarded request headers.
+	PublicBaseURL string
+
 	// Email (Resend)
 	ResendAPIKey             string
 	FromEmail                string
@@ -86,6 +91,7 @@ func Load() (*Config, error) {
 		AllowedOrigins:               getEnvAsSlice("ALLOWED_ORIGINS", []string{"*"}),
 		AppURL:                       getEnv("APP_URL", "https://fintera.securexapp.com"),
 		PortalURL:                    getEnv("PORTAL_URL", "https://portal.fintera.app"),
+		PublicBaseURL:                getEnv("PUBLIC_BASE_URL", ""),
 		ResendAPIKey:                 getEnv("RESEND_API_KEY", ""),
 		FromEmail:                    getEnv("FROM_EMAIL", "noreply@fintera.app"),
 		EmailOverrideTo:              getEnv("EMAIL_OVERRIDE_TO", ""),

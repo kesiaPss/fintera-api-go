@@ -5865,6 +5865,55 @@ paths:
       summary: Update general settings
       tags:
       - Settings
+  /social-default-logo:
+    get:
+      description: Serve the bundled default logo for og:image when branding has none.
+        Public.
+      produces:
+      - image/png
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+      summary: Social preview default logo
+      tags:
+      - SocialPreview
+  /social-preview:
+    get:
+      description: Render the Open Graph HTML card for shared links. Public; the SPA
+        nginx layers proxy social-crawler user agents here. Branding drives the title
+        and image; a valid referral GUID personalizes the card with the seller name
+        without recording a visit.
+      parameters:
+      - description: 'Requesting SPA: ui (default) or portal'
+        in: query
+        name: app
+        type: string
+      - description: Shared client-side route, used for og:url
+        in: query
+        name: path
+        type: string
+      - description: Seller referral GUID for a personalized card
+        in: query
+        name: referral
+        type: string
+      produces:
+      - text/html
+      responses:
+        "200":
+          description: HTML card
+          schema:
+            type: string
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Social link preview
+      tags:
+      - SocialPreview
   /users:
     get:
       consumes:
