@@ -29,11 +29,12 @@ const identityDocumentPreviewSubDir = "identity_documents/previews"
 // IdentityDocumentViewer identifies the caller of an identity document
 // operation. The contract owner is never a viewer: the identity documents are
 // internal staff records, so a customer account is rejected even when it
-// created its own contract.
+// created its own contract. Administrators and collaborators are full readers.
 type IdentityDocumentViewer struct {
-	UserID   uint
-	IsAdmin  bool
-	IsSeller bool
+	UserID         uint
+	IsAdmin        bool
+	IsCollaborator bool
+	IsSeller       bool
 }
 
 // IdentityDocumentUpload is an identity document carried by a request. The
@@ -355,7 +356,7 @@ func (s *IdentityDocumentService) FillMissing(ctx context.Context, userID uint, 
 // applicant in its scope; a customer account never does, not even for its own
 // documents.
 func (s *IdentityDocumentService) CanReadPerson(ctx context.Context, viewer IdentityDocumentViewer, userID uint) (bool, error) {
-	if viewer.IsAdmin {
+	if viewer.IsAdmin || viewer.IsCollaborator {
 		return true, nil
 	}
 	if !viewer.IsSeller || viewer.UserID == 0 {
@@ -367,7 +368,7 @@ func (s *IdentityDocumentService) CanReadPerson(ctx context.Context, viewer Iden
 // CanReadContract reports whether the viewer may read the documents of a
 // contract.
 func (s *IdentityDocumentService) CanReadContract(ctx context.Context, viewer IdentityDocumentViewer, contractID uint) (bool, error) {
-	if viewer.IsAdmin {
+	if viewer.IsAdmin || viewer.IsCollaborator {
 		return true, nil
 	}
 	if !viewer.IsSeller || viewer.UserID == 0 {
@@ -480,7 +481,7 @@ func (s *IdentityDocumentService) ListByContract(ctx context.Context, contractID
 
 // Content opens the stored original of an identity document for the viewer.
 func (s *IdentityDocumentService) Content(ctx context.Context, viewer IdentityDocumentViewer, id uint) (*IdentityDocumentFileContent, error) {
-	doc, err := s.repo.FindByIDForViewer(ctx, id, viewer.UserID, viewer.IsAdmin, viewer.IsSeller)
+	doc, err := s.repo.FindByIDForViewer(ctx, id, viewer.UserID, viewer.IsAdmin || viewer.IsCollaborator, viewer.IsSeller)
 	if err != nil {
 		return nil, err
 	}
@@ -494,7 +495,7 @@ func (s *IdentityDocumentService) Content(ctx context.Context, viewer IdentityDo
 // A document the server could not rasterize falls back to the original served
 // inline.
 func (s *IdentityDocumentService) Preview(ctx context.Context, viewer IdentityDocumentViewer, id uint) (*IdentityDocumentFileContent, error) {
-	doc, err := s.repo.FindByIDForViewer(ctx, id, viewer.UserID, viewer.IsAdmin, viewer.IsSeller)
+	doc, err := s.repo.FindByIDForViewer(ctx, id, viewer.UserID, viewer.IsAdmin || viewer.IsCollaborator, viewer.IsSeller)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +515,7 @@ func (s *IdentityDocumentService) Preview(ctx context.Context, viewer IdentityDo
 // LegacyContent opens a migrated legacy file for the viewer. The file belongs
 // to one contract and to no person, so the contract scope applies.
 func (s *IdentityDocumentService) LegacyContent(ctx context.Context, viewer IdentityDocumentViewer, contractID, entryID uint) (*IdentityDocumentFileContent, error) {
-	entry, err := s.repo.FindLegacyEntryForViewer(ctx, contractID, entryID, viewer.UserID, viewer.IsAdmin, viewer.IsSeller)
+	entry, err := s.repo.FindLegacyEntryForViewer(ctx, contractID, entryID, viewer.UserID, viewer.IsAdmin || viewer.IsCollaborator, viewer.IsSeller)
 	if err != nil {
 		return nil, err
 	}

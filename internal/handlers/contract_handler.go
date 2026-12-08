@@ -73,12 +73,12 @@ func (h *ContractHandler) Index(c *gin.Context) {
 		query.Filters["end_date"] = endDate
 	}
 	query.UserID = middleware.GetUserID(c)
-	query.IsAdmin = middleware.IsAdmin(c)
+	query.IsAdmin = middleware.IsAdmin(c) || middleware.IsCollaborator(c)
 	if middleware.GetUserRole(c) == "seller" {
 		query.FilterBySeller = true
 	}
-	// Admins can scope the list to one seller's book (the portfolio page links
-	// here). Sellers keep their own implicit scope.
+	// Admins and collaborators can scope the list to one seller's book (the
+	// portfolio page links here). Sellers keep their own implicit scope.
 	if query.IsAdmin {
 		if sellerID := c.Query("seller_id"); sellerID != "" {
 			if parsed, err := strconv.ParseUint(sellerID, 10, 32); err == nil {
@@ -114,19 +114,20 @@ func (h *ContractHandler) Index(c *gin.Context) {
 }
 
 // @Summary Get Contract Stats
-// @Description Get contract statistics: status counts plus active outstanding and overdue amounts. Admins may scope them to one seller with seller_id.
+// @Description Get contract statistics: status counts plus active outstanding and overdue amounts. Admins and collaborators may scope them to one seller with seller_id.
 // @Tags Contracts
 // @Accept json
 // @Produce json
-// @Param seller_id query int false "Admin only: scope the counts to one seller's contracts"
+// @Param seller_id query int false "Admin or collaborator only: scope the counts to one seller's contracts"
 // @Success 200 {object} repository.ContractStats
 // @Security BearerAuth
 // @Router /contracts/stats [get]
 func (h *ContractHandler) GetStats(c *gin.Context) {
-	// Only admins may scope the counts, and the parameter never widens a
-	// seller's view: non-admins keep the deployment-wide numbers they had.
+	// Only admins and collaborators may scope the counts, and the parameter
+	// never widens a seller's view: non-admins keep the deployment-wide numbers
+	// they had.
 	var sellerID uint
-	if middleware.IsAdmin(c) {
+	if middleware.IsAdminOrCollaborator(c) {
 		if value := c.Query("seller_id"); value != "" {
 			if parsed, err := strconv.ParseUint(value, 10, 32); err == nil {
 				sellerID = uint(parsed)
@@ -179,12 +180,12 @@ func (h *ContractHandler) ShowByGUID(c *gin.Context) {
 		return
 	}
 	role := middleware.GetUserRole(c)
-	if role != "admin" && role != "seller" && contract.ApplicantUserID != middleware.GetUserID(c) {
+	if role != models.RoleAdmin && role != models.RoleCollaborator && role != models.RoleSeller && contract.ApplicantUserID != middleware.GetUserID(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "No tienes acceso a esta reserva"})
 		return
 	}
 	resp := contract.ToResponse()
-	if role == "user" {
+	if role == models.RoleUser {
 		resp = resp.RedactForCustomer()
 	}
 	c.JSON(http.StatusOK, gin.H{"contract": resp})
@@ -946,7 +947,7 @@ func (h *ContractHandler) Update(c *gin.Context) {
 // @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/schedule/repair [post]
 func (h *ContractHandler) RepairSchedule(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
-	contract, err := h.contractService.RepairSchedule(c.Request.Context(), uint(id))
+	contract, err := h.contractService.RepairSchedule(c.Request.Context(), uint(id), middleware.GetUserID(c))
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
@@ -966,7 +967,7 @@ func (h *ContractHandler) RepairSchedule(c *gin.Context) {
 // @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/approve [post]
 func (h *ContractHandler) Approve(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
-	contract, err := h.contractService.Approve(c.Request.Context(), uint(id))
+	contract, err := h.contractService.Approve(c.Request.Context(), uint(id), middleware.GetUserID(c))
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
@@ -1057,7 +1058,7 @@ func (h *ContractHandler) Reject(c *gin.Context) {
 		return
 	}
 
-	contract, err := h.contractService.Reject(c.Request.Context(), uint(id), req.Reason)
+	contract, err := h.contractService.Reject(c.Request.Context(), uint(id), req.Reason, middleware.GetUserID(c))
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
@@ -1175,7 +1176,7 @@ func (h *ContractHandler) CapitalRepayment(c *gin.Context) {
 // @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id} [delete]
 func (h *ContractHandler) Delete(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
-	if err := h.contractService.DeleteRejected(c.Request.Context(), uint(id)); err != nil {
+	if err := h.contractService.DeleteRejected(c.Request.Context(), uint(id), middleware.GetUserID(c)); err != nil {
 		if err.Error() == "record not found" || strings.Contains(err.Error(), "not found") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Contrato no encontrado"})
 			return

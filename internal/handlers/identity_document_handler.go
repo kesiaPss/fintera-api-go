@@ -27,9 +27,10 @@ func NewIdentityDocumentHandler(service *services.IdentityDocumentService) *Iden
 // viewer identifies the caller of an identity document operation.
 func (h *IdentityDocumentHandler) viewer(c *gin.Context) services.IdentityDocumentViewer {
 	return services.IdentityDocumentViewer{
-		UserID:   middleware.GetUserID(c),
-		IsAdmin:  middleware.IsAdmin(c),
-		IsSeller: middleware.IsSeller(c),
+		UserID:         middleware.GetUserID(c),
+		IsAdmin:        middleware.IsAdmin(c),
+		IsCollaborator: middleware.IsCollaborator(c),
+		IsSeller:       middleware.IsSeller(c),
 	}
 }
 

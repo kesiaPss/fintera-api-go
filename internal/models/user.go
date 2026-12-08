@@ -92,6 +92,17 @@ func (u *User) IsSeller() bool {
 	return u.Role == RoleSeller
 }
 
+// IsCollaborator returns true if user has collaborator role.
+func (u *User) IsCollaborator() bool {
+	return u.Role == RoleCollaborator
+}
+
+// IsAdminOrCollaborator returns true if user has a staff role admitted by the
+// operational admin/collaborator guard.
+func (u *User) IsAdminOrCollaborator() bool {
+	return u.IsAdmin() || u.IsCollaborator()
+}
+
 // IsActive returns true if user status is active
 func (u *User) IsActive() bool {
 	return u.Status == StatusActive && u.DiscardedAt == nil
@@ -109,10 +120,22 @@ func (u *User) IsDiscarded() bool {
 
 // Role constants
 const (
-	RoleAdmin  = "admin"
-	RoleSeller = "seller"
-	RoleUser   = "user"
+	RoleAdmin        = "admin"
+	RoleCollaborator = "collaborator"
+	RoleSeller       = "seller"
+	RoleUser         = "user"
 )
+
+// IsValidRole reports whether role belongs to the role catalog accepted by
+// user creation and updates.
+func IsValidRole(role string) bool {
+	switch role {
+	case RoleAdmin, RoleCollaborator, RoleSeller, RoleUser:
+		return true
+	default:
+		return false
+	}
+}
 
 // Status constants
 const (

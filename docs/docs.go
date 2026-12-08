@@ -1102,7 +1102,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get contract statistics: status counts plus active outstanding and overdue amounts. Admins may scope them to one seller with seller_id.",
+                "description": "Get contract statistics: status counts plus active outstanding and overdue amounts. Admins and collaborators may scope them to one seller with seller_id.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1116,7 +1116,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "integer",
-                        "description": "Admin only: scope the counts to one seller's contracts",
+                        "description": "Admin or collaborator only: scope the counts to one seller's contracts",
                         "name": "seller_id",
                         "in": "query"
                     }
@@ -6543,7 +6543,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by role",
+                        "description": "Filter by role (admin, collaborator, seller, user)",
                         "name": "role",
                         "in": "query"
                     },
@@ -6585,7 +6585,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a new user",
+                "description": "Create a new user. Admins may create any role; collaborators may create user, seller and collaborator accounts; sellers may create only users.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6724,7 +6724,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Count active users grouped by role.",
+                "description": "Count active users grouped by role, including collaborators.",
                 "produces": [
                     "application/json"
                 ],
@@ -6868,7 +6868,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update user details (admin: any field; owner: full_name, phone, address, locale, identity, rtn, email_notifications only)",
+                "description": "Update user details. Admins may change any field. Collaborators may edit non-administrator profiles but cannot change roles, reset passwords or target administrators. Owners may edit their own profile fields.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8039,7 +8039,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "seller_id": {
-                    "description": "SellerID registers the client in that seller's portfolio instead of the\ncaller's. Admin only: the seller clients page sends it on \"Nuevo cliente\".",
+                    "description": "SellerID registers the client in that seller's portfolio instead of the\ncaller's. Admins and collaborators use it on \"Nuevo cliente\".",
                     "type": "integer"
                 }
             }
