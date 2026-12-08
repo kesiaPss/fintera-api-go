@@ -704,7 +704,8 @@ func TestContractHandler_Update(t *testing.T) {
 		assert.Equal(t, 0, contractRepo.updated[0].PaymentTerm)
 	})
 
-	t.Run("schedule locked outside editable states", func(t *testing.T) {		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+	t.Run("schedule locked outside editable states", func(t *testing.T) {
+		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
 		contractRepo.byID = &models.Contract{ID: 7, Status: models.ContractStatusApproved, PaymentTerm: 12}
 
 		c, w := contractTestContext(http.MethodPatch, `{"payment_term":6}`, params, 1, "admin")
