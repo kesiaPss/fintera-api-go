@@ -26,7 +26,9 @@ All three applications run on Railway as Docker containers. Railway injects
 
 - **FinteraAPI**: two-stage `Dockerfile` (Go build → alpine runtime). The
   container start command runs `make migrate-up && make seed && ./main`, so
-  migrations and idempotent seeds run on every start/deploy. Health checks
+  migrations and idempotent seeds run on every start/deploy. Demo seed data is
+  disabled by default (`SEED_DEMO_DATA=0`); starts insert nothing beyond the
+  admin bootstrap account. Health checks
   target `/api/v1/health`. `STORAGE_PATH` must point at a persistent Railway
   volume, otherwise receipts, contract documents and profile pictures are lost
   on redeploy. The PostgreSQL database (`DATABASE_URL`) also runs on Railway.

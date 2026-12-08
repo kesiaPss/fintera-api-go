@@ -1,6 +1,10 @@
 -- Seed: Contract with Overdue Payments for testing the overdue schedule process
 -- This creates an approved contract for Antonio Perez with payments that are past due.
--- Run after 01_seeds.sql: psql "$DATABASE_URL" -f internal/database/seeds/02_overdue_contract_seed.sql
+-- Run after 01_seeds.sql.
+--
+-- FEATURE FLAG: demo data, gated behind SEED_DEMO_DATA (default 0). See
+-- docs/guides/development.md.
+\if :seed_demo_data
 
 DO $$
 DECLARE
@@ -121,3 +125,5 @@ BEGIN
 
     RAISE NOTICE 'Created overdue contract ID: %, with 4 overdue payments for user antonio.perez@gmail.com', v_contract_id;
 END $$;
+
+\endif
