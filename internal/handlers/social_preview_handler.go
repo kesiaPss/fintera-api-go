@@ -103,6 +103,31 @@ func (h *SocialPreviewHandler) DefaultLogo(c *gin.Context) {
 	c.Data(http.StatusOK, "image/png", socialDefaultLogo)
 }
 
+// @Summary Branding logo redirect
+// @Description Redirect to the configured branding logo, or to the bundled default logo when none is configured or branding cannot be read. Public; lets SPA static og:image fallbacks follow the tenant branding.
+// @Tags SocialPreview
+// @Success 302 "Redirect to the configured or default logo"
+// @Router /branding-logo [get]
+func (h *SocialPreviewHandler) BrandingLogo(c *gin.Context) {
+	baseURL := h.service.ConfiguredBaseURL()
+	if baseURL == "" {
+		baseURL = requestBaseURL(c)
+	}
+
+	location := h.service.BrandingLogoURL(c.Request.Context(), baseURL)
+	if location == "" {
+		location = "/api/v1/social-default-logo"
+		if baseURL != "" {
+			location = baseURL + location
+		}
+	}
+
+	// Match GET /api/v1/branding so the redirect follows admin logo changes
+	// without becoming a hot path to the database.
+	c.Header("Cache-Control", "public, max-age=300, stale-while-revalidate=86400")
+	c.Redirect(http.StatusFound, location)
+}
+
 // requestBaseURL resolves the API public origin: PUBLIC_BASE_URL-style
 // configuration is preferred, falling back to the forwarded request headers.
 func requestBaseURL(c *gin.Context) string {

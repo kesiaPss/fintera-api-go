@@ -8,6 +8,7 @@ Social networks (WhatsApp, Facebook, X, Telegram) generate link preview cards wi
 - The card content comes from the global branding settings (`app_name`, `logo_url`), with `logo_url` absolutized against the API's public base URL so crawlers can fetch it.
 - Accepts a `referral` GUID parameter: when the GUID resolves to an active seller (read-only lookup, **without** recording a visit), the card is personalized with the seller name ("Soy {seller}, tu asesor de {appName}"). Invalid or expired GUIDs fall back to the generic branding card.
 - Accepts an `app` parameter (`ui` | `portal`) so the two SPA containers can request their own card variant.
+- Add a **public redirect endpoint** `GET /api/v1/branding-logo` that 302s to the configured branding logo (absolute URL) or to the bundled default logo when none is configured or branding lookup fails, so the SPAs' static `og:image` fallback is dynamic per tenant.
 - Response uses `Content-Type: text/html` and `Cache-Control: public, max-age=60` (same policy as `/api/v1/branding`).
 
 ## Capabilities

@@ -48,9 +48,28 @@ The endpoint SHALL accept a `referral` query parameter. When the GUID resolves t
 - **WHEN** any social-preview request resolves a referral GUID
 - **THEN** the referral visit metrics remain unchanged (the lookup never writes a visit row)
 
+### Requirement: Branding logo redirect endpoint
+The API SHALL expose `GET /api/v1/branding-logo` as a public route (no authentication) that returns an HTTP 302 redirect to the currently configured branding logo, so the SPAs' static `og:image` fallbacks stay tenant-specific without a rebuild. Relative `logo_url` values SHALL be absolutized against the API public base URL (`PUBLIC_BASE_URL` when set, otherwise the forwarded request headers). When no logo is configured, or the branding lookup fails, the endpoint SHALL redirect to `GET /api/v1/social-default-logo` and SHALL NOT return a 5xx.
+
+#### Scenario: Logo configured
+- **WHEN** branding has a `logo_url` and a client requests `GET /api/v1/branding-logo` without an Authorization header
+- **THEN** the API responds with HTTP 302 and an absolute `Location` pointing to the uploaded logo
+
+#### Scenario: No logo configured
+- **WHEN** branding has no `logo_url`
+- **THEN** the API responds with HTTP 302 and `Location` pointing to the default bundled logo at `/api/v1/social-default-logo`
+
+#### Scenario: Branding lookup error
+- **WHEN** the branding lookup fails
+- **THEN** the API still responds with HTTP 302 to the default bundled logo instead of a 5xx
+
+#### Scenario: Cache policy
+- **WHEN** the endpoint responds with its redirect
+- **THEN** the response includes `Cache-Control: public, max-age=300, stale-while-revalidate=86400`
+
 ### Requirement: Swagger documentation
-The endpoint SHALL carry Swagger annotations and the generated docs SHALL be regenerated and committed.
+The endpoints SHALL carry Swagger annotations and the generated docs SHALL be regenerated and committed.
 
 #### Scenario: Docs regeneration
-- **WHEN** the endpoint is added and `make swagger` runs
-- **THEN** the generated Swagger docs include the `/api/v1/social-preview` operation
+- **WHEN** the endpoints are added and `make swagger` runs
+- **THEN** the generated Swagger docs include the `/api/v1/social-preview`, `/api/v1/social-default-logo`, and `/api/v1/branding-logo` operations

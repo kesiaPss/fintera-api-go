@@ -138,6 +138,25 @@ func (s *SocialPreviewService) Card(ctx context.Context, in SocialPreviewInput) 
 	return card
 }
 
+// BrandingLogoURL returns the configured branding logo as an absolute URL
+// against the API public origin. It returns an empty string when no logo is
+// configured or branding cannot be read, so callers fall back to the bundled
+// default logo instead of failing.
+func (s *SocialPreviewService) BrandingLogoURL(ctx context.Context, baseURL string) string {
+	if s.branding == nil {
+		return ""
+	}
+	branding, err := s.branding.Get(ctx)
+	if err != nil || branding == nil {
+		return ""
+	}
+	logo := branding.ToResponse().LogoURL
+	if logo == nil {
+		return ""
+	}
+	return absolutizeURL(*logo, baseURL)
+}
+
 // socialPreviewPath normalizes the shared route for og:url: it keeps a clean
 // absolute path and never carries query strings or fragments into the card.
 func socialPreviewPath(path string) string {

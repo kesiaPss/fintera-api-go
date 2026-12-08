@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,10 +48,26 @@ func (r *previewReferralRepo) RecordVisit(_ context.Context, visit *models.Refer
 	return nil
 }
 
-func previewTestHandler(baseURL string, repo *stubBrandingRepo, referral *services.ReferralService) *SocialPreviewHandler {
+func previewTestHandlerWithRepo(baseURL string, repo services.BrandingRepository, referral *services.ReferralService) *SocialPreviewHandler {
 	branding := services.NewBrandingService(repo, &stubBrandingStorage{}, nil)
 	preview := services.NewSocialPreviewService(branding, referral, &config.Config{PublicBaseURL: baseURL})
 	return NewSocialPreviewHandler(preview)
+}
+
+func previewTestHandler(baseURL string, repo *stubBrandingRepo, referral *services.ReferralService) *SocialPreviewHandler {
+	return previewTestHandlerWithRepo(baseURL, repo, referral)
+}
+
+// failingBrandingRepo simulates a branding lookup failure so the redirect
+// endpoint can prove it degrades to the default logo instead of a 5xx.
+type failingBrandingRepo struct{}
+
+func (failingBrandingRepo) Get(context.Context) (*models.Branding, error) {
+	return nil, errors.New("branding unavailable")
+}
+
+func (failingBrandingRepo) Upsert(context.Context, *models.Branding) error {
+	return errors.New("branding unavailable")
 }
 
 func previewTestContext(handler *SocialPreviewHandler, query string) *httptest.ResponseRecorder {
@@ -162,5 +179,83 @@ func TestSocialPreviewDefaultLogo(t *testing.T) {
 	}
 	if logoRecorder.Body.Len() == 0 {
 		t.Fatal("empty logo body")
+	}
+}
+
+func brandingLogoTestContext(handler *SocialPreviewHandler, headers map[string]string) *httptest.ResponseRecorder {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/api/v1/branding-logo", handler.BrandingLogo)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/branding-logo", nil)
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestBrandingLogoRedirectsToUploadedLogo(t *testing.T) {
+	logo := "/uploads/branding/2026/01/acme.webp"
+	handler := previewTestHandler("https://api.example.com", &stubBrandingRepo{row: &models.Branding{ID: 1, AppName: "Famahn", LogoPath: &logo}}, nil)
+
+	recorder := brandingLogoTestContext(handler, nil)
+
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusFound)
+	}
+	if got := recorder.Header().Get("Location"); got != "https://api.example.com/uploads/branding/2026/01/acme.webp" {
+		t.Fatalf("location = %q", got)
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "public, max-age=300, stale-while-revalidate=86400" {
+		t.Fatalf("cache control = %q", got)
+	}
+}
+
+func TestBrandingLogoRedirectsToDefaultWithoutLogo(t *testing.T) {
+	handler := previewTestHandler("https://api.example.com", &stubBrandingRepo{}, nil)
+
+	recorder := brandingLogoTestContext(handler, nil)
+
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusFound)
+	}
+	if got := recorder.Header().Get("Location"); got != "https://api.example.com/api/v1/social-default-logo" {
+		t.Fatalf("location = %q", got)
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "public, max-age=300, stale-while-revalidate=86400" {
+		t.Fatalf("cache control = %q", got)
+	}
+}
+
+func TestBrandingLogoRedirectsToDefaultOnBrandingError(t *testing.T) {
+	handler := previewTestHandlerWithRepo("https://api.example.com", failingBrandingRepo{}, nil)
+
+	recorder := brandingLogoTestContext(handler, nil)
+
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusFound)
+	}
+	if got := recorder.Header().Get("Location"); got != "https://api.example.com/api/v1/social-default-logo" {
+		t.Fatalf("location = %q", got)
+	}
+}
+
+func TestBrandingLogoAbsolutizesWithForwardedHeaders(t *testing.T) {
+	logo := "/uploads/branding/2026/01/acme.webp"
+	handler := previewTestHandler("", &stubBrandingRepo{row: &models.Branding{ID: 1, AppName: "Famahn", LogoPath: &logo}}, nil)
+
+	recorder := brandingLogoTestContext(handler, map[string]string{
+		"X-Forwarded-Proto": "https",
+		"X-Forwarded-Host":  "api.internal.example",
+	})
+
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusFound)
+	}
+	if got := recorder.Header().Get("Location"); got != "https://api.internal.example/uploads/branding/2026/01/acme.webp" {
+		t.Fatalf("location = %q", got)
 	}
 }

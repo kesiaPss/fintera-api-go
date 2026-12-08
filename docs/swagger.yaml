@@ -2024,6 +2024,17 @@ paths:
       summary: Update Branding
       tags:
       - Branding
+  /branding-logo:
+    get:
+      description: Redirect to the configured branding logo, or to the bundled default
+        logo when none is configured or branding cannot be read. Public; lets SPA
+        static og:image fallbacks follow the tenant branding.
+      responses:
+        "302":
+          description: Redirect to the configured or default logo
+      summary: Branding logo redirect
+      tags:
+      - SocialPreview
   /branding/logo:
     delete:
       description: Remove the light/dark application logo (Admin)

@@ -8,6 +8,7 @@
 - [x] 2.1 Create `internal/handlers/social_preview_handler.go` rendering the HTML via `html/template` with Swagger annotations; wire it in `NewHandlers`
 - [x] 2.2 Register the public route `v1.GET("/social-preview", ...)` in `setupRouter` next to `GET /branding`
 - [x] 2.3 Handler tests: 200 + `text/html`, branding card content, absolutized `og:image`, seller-personalized title for a valid GUID, generic fallback for an invalid GUID, `Cache-Control: public, max-age=60`, no visit rows written
+- [x] 2.4 Add public `GET /api/v1/branding-logo` redirect (configured logo absolutized, default fallback on missing logo or lookup error, `max-age=300` cache) with handler tests
 
 ## 3. Configuration and docs
 

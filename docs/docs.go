@@ -648,6 +648,20 @@ const docTemplate = `{
                 }
             }
         },
+        "/branding-logo": {
+            "get": {
+                "description": "Redirect to the configured branding logo, or to the bundled default logo when none is configured or branding cannot be read. Public; lets SPA static og:image fallbacks follow the tenant branding.",
+                "tags": [
+                    "SocialPreview"
+                ],
+                "summary": "Branding logo redirect",
+                "responses": {
+                    "302": {
+                        "description": "Redirect to the configured or default logo"
+                    }
+                }
+            }
+        },
         "/branding/logo": {
             "post": {
                 "security": [

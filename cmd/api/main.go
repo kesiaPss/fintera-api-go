@@ -271,6 +271,10 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 		// Read-only on referrals; 120 req/min per IP.
 		v1.GET("/social-preview", middleware.RateLimit(120, time.Minute), h.SocialPreview.Show)
 		v1.GET("/social-default-logo", h.SocialPreview.DefaultLogo)
+		// Public og:image fallback for the SPAs: 302 to the configured branding
+		// logo, or to the bundled default when none is uploaded. Cached like
+		// GET /branding so admin changes propagate without a rebuild.
+		v1.GET("/branding-logo", h.SocialPreview.BrandingLogo)
 
 		// General settings (public read; writes are admin-only below)
 		v1.GET("/settings", h.Settings.Show)
