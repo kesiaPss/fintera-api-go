@@ -2297,6 +2297,14 @@ paths:
         in: query
         name: status
         type: string
+      - description: 'Filter by financing type: direct, bank or cash'
+        in: query
+        name: financing_type
+        type: string
+      - description: Filter by bank or financier name (partial, case-insensitive)
+        in: query
+        name: bank_name
+        type: string
       - description: 'Admin only: restrict to one seller''s contracts'
         in: query
         name: seller_id
@@ -2684,6 +2692,10 @@ paths:
         in: query
         name: seller_id
         type: integer
+      - description: 'Filter the counts by financing type: direct, bank or cash'
+        in: query
+        name: financing_type
+        type: string
       produces:
       - application/json
       responses:

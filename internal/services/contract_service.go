@@ -490,9 +490,10 @@ func (s *ContractService) List(ctx context.Context, query *repository.ContractQu
 }
 
 // GetStats returns the contract KPIs. sellerID scopes them to one seller's book
-// for admin views; 0 keeps the whole portfolio.
-func (s *ContractService) GetStats(ctx context.Context, sellerID uint) (*repository.ContractStats, error) {
-	return s.repo.GetStats(ctx, sellerID)
+// for admin views; 0 keeps the whole portfolio. financingType, when set, keeps
+// only the contracts of that modality.
+func (s *ContractService) GetStats(ctx context.Context, sellerID uint, financingType string) (*repository.ContractStats, error) {
+	return s.repo.GetStats(ctx, sellerID, financingType)
 }
 
 func (s *ContractService) Create(ctx context.Context, contract *models.Contract, links ...models.ContractIdentityDocument) error {

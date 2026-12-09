@@ -1078,6 +1078,18 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Filter by financing type: direct, bank or cash",
+                        "name": "financing_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by bank or financier name (partial, case-insensitive)",
+                        "name": "bank_name",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Admin only: restrict to one seller's contracts",
                         "name": "seller_id",
@@ -1118,6 +1130,12 @@ const docTemplate = `{
                         "type": "integer",
                         "description": "Admin or collaborator only: scope the counts to one seller's contracts",
                         "name": "seller_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter the counts by financing type: direct, bank or cash",
+                        "name": "financing_type",
                         "in": "query"
                     }
                 ],

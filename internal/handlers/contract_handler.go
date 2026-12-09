@@ -56,6 +56,8 @@ func (h *ContractHandler) SendReminder(c *gin.Context) {
 // @Param per_page query int false "Items per page" default(20)
 // @Param search_term query string false "Search term"
 // @Param status query string false "Filter by status"
+// @Param financing_type query string false "Filter by financing type: direct, bank or cash"
+// @Param bank_name query string false "Filter by bank or financier name (partial, case-insensitive)"
 // @Param seller_id query int false "Admin only: restrict to one seller's contracts"
 // @Success 200 {object} map[string]interface{}
 // @Security BearerAuth
@@ -71,6 +73,15 @@ func (h *ContractHandler) Index(c *gin.Context) {
 	}
 	if endDate := c.Query("end_date"); endDate != "" {
 		query.Filters["end_date"] = endDate
+	}
+	// Financing type narrows the list and the KPI row; an unknown value is
+	// ignored instead of returning an empty page. Bank name is a free-text
+	// match because contracts store the bank as entered by the customer.
+	if financingType, ok := models.NormalizeFinancingType(c.Query("financing_type")); ok && financingType != "" {
+		query.Filters["financing_type"] = financingType
+	}
+	if bankName := strings.TrimSpace(c.Query("bank_name")); bankName != "" {
+		query.Filters["bank_name"] = bankName
 	}
 	query.UserID = middleware.GetUserID(c)
 	query.IsAdmin = middleware.IsAdmin(c) || middleware.IsCollaborator(c)
@@ -119,6 +130,7 @@ func (h *ContractHandler) Index(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param seller_id query int false "Admin or collaborator only: scope the counts to one seller's contracts"
+// @Param financing_type query string false "Filter the counts by financing type: direct, bank or cash"
 // @Success 200 {object} repository.ContractStats
 // @Security BearerAuth
 // @Router /contracts/stats [get]
@@ -134,7 +146,8 @@ func (h *ContractHandler) GetStats(c *gin.Context) {
 			}
 		}
 	}
-	stats, err := h.contractService.GetStats(c.Request.Context(), sellerID)
+	financingType, _ := models.NormalizeFinancingType(c.Query("financing_type"))
+	stats, err := h.contractService.GetStats(c.Request.Context(), sellerID, financingType)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

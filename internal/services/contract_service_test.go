@@ -150,8 +150,8 @@ func (m *mockContractRepo) MarkCommissionPaid(ctx context.Context, id uint, paid
 	return args.Get(0).(float64), sellerID, args.Error(2)
 }
 
-func (m *mockContractRepo) GetStats(ctx context.Context, sellerID uint) (*repository.ContractStats, error) {
-	args := m.Called(ctx)
+func (m *mockContractRepo) GetStats(ctx context.Context, sellerID uint, financingType string) (*repository.ContractStats, error) {
+	args := m.Called(ctx, sellerID, financingType)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
