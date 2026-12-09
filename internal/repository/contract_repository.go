@@ -1061,6 +1061,11 @@ func (r *paymentRepository) List(ctx context.Context, query *ListQuery) ([]model
 		db = db.Where("payments.status = ? AND payments.due_date < CURRENT_DATE - 60", models.PaymentStatusPending)
 	}
 
+	// Receipt bank filter: the registry bank that originated the payment.
+	if val, ok := query.Filters["bank_id"]; ok && val != "" {
+		db = db.Where("payments.bank_id = ?", val)
+	}
+
 	// Apply date filters
 	if val, ok := query.Filters["start_date"]; ok && val != "" {
 		db = db.Where("payments.payment_date >= ? OR (payments.payment_date IS NULL AND payments.due_date >= ?)", val, val)

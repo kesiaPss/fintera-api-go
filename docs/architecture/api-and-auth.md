@@ -45,6 +45,7 @@ context.
 | `POST` | `/api/v1/users/update_password_with_code` |
 | `GET` | `/api/v1/branding` |
 | `GET` | `/api/v1/settings` |
+| `GET` | `/api/v1/public/banks` |
 
 `GET /swagger/*any`, `/`, `/uploads/*`, and `/receipts/*` are also public.
 
@@ -59,12 +60,30 @@ validated and normalized to `#RRGGBB`, and an empty value clears a color.
 
 `GET /api/v1/settings` returns the support contact, the reservation and
 notification policy, the regional defaults, the legal data and the terms
-content, plus `supports_partial_updates: true`.
+content, plus `supports_partial_updates: true`. The financing policy adds
+`reservation_target_amount` (default 100000) and
+`direct_financing_markup_percent` (default 10).
 
 `PUT /api/v1/settings` (admin) **merges** the provided fields: a field that is
 not sent keeps its stored value, and an explicit empty string or `null` clears
 it. Clients that rely on the replace behaviour of older releases must send
-every field.
+every field. A negative `reservation_target_amount` or a
+`direct_financing_markup_percent` outside 0–100 is rejected with `400` and no
+setting is stored. The target only seeds the client input; the API keeps
+validating the percent-of-prima rule.
+
+### Financing bank registry
+
+`GET /api/v1/banks` (admin/collaborator) lists every bank, active or not.
+`POST /api/v1/banks` and `PATCH /api/v1/banks/:id` create and edit a bank:
+`name` is unique case-insensitively and `reference_down_payment_percent` is
+required (0–100). `DELETE /api/v1/banks/:id` deactivates the bank and answers
+`409` when a contract already references it.
+
+`GET /api/v1/public/banks` returns only the active banks ordered by name, with
+`id`, `name`, `reference_down_payment_percent` and `active`. New bank
+reservations must send `bank_id`; the API derives `bank_name` and fixes the
+prima at the bank's reference percentage.
 
 ### Minimum reservation amount
 
@@ -89,8 +108,24 @@ API derives the schedule from:
 ```
 saldo_prima      = prima_total − reserva
 monto_financiado = precio_lote − prima_total
-cuota_mensual    = monto_financiado / plazo
+cuota_mensual    = cuota_regular redondeada a la centena
 ```
+
+A new **direct** contract prices the lot at the list price plus the project
+`direct_financing_markup_percent`, rounded to the nearest 1,000. A 0% markup
+keeps the exact list price. Cash and bank contracts keep the list price, and a
+negotiated price is already net and is never marked up again. Direct
+installments are rounded to the nearest 100; the last installment absorbs the
+remainder so the rows sum to `amount − prima`. Admin and public project
+payloads expose `direct_financing_markup_percent` (including 0 for projects
+created before this policy) so the portals can disclose the cash versus
+financed price and mirror the local fallback.
+
+A bank contract that references a registry bank (`bank_id`) fixes the prima at
+`price × reference_down_payment_percent`, rounded to cents; the global
+`down_payment_min_percent`/`down_payment_max_percent` window does not apply.
+Bank contracts without `bank_id` (legacy) keep the global window. Cash
+contracts keep the existing rule.
 
 Contract creation and schedule-changing patches enforce the configured policy
 and answer `400` with a stable `code` plus the offending limit:
@@ -103,9 +138,9 @@ and answer `400` with a stable `code` plus the offending limit:
 | `RESERVE_ABOVE_DOWN_PAYMENT` | `down_payment` | reserve ≤ prima (it is part of it) |
 | `PAYMENT_TERM_OUT_OF_RANGE` | `payment_term_min`, `payment_term_max` | term within `[payment_term_min, payment_term_max]` |
 | `RESERVE_AMOUNT_BELOW_MINIMUM` | `min_amount` | reserve ≥ `reservation_min_amount` (creation) |
+| `DOWN_PAYMENT_PERCENT_FIXED_BY_BANK` | `bank_reference_percent` | a negotiated bank prima must equal the registry percentage |
 
-Bank and cash contracts carry no prima; they keep only the pre-existing
-reservation checks. `PUT /api/v1/settings` validates the new keys:
+`PUT /api/v1/settings` validates the new keys:
 `0 < down_payment_min_percent < down_payment_max_percent ≤ 100`,
 `0 < reservation_min_percent ≤ 100` and `1 ≤ payment_term_min ≤ payment_term_max`.
 
@@ -122,11 +157,18 @@ GET /api/v1/public/financing/preview?price=200000&reserve=30000&down_payment=600
 ```json
 {"payments": [{"payment_type": "reservation", "amount": 30000,
                "due_date": "2026-12-10", "description": "Pago de Reserva"}],
- "summary": {"payment_count": 14, "financed": 140000, "monthly": 11666,
-             "due_day": 10, "prima_balance": 30000, "price": 200000,
+ "summary": {"payment_count": 14, "list_price": 200000, "price": 200000,
+             "financed": 140000, "monthly": 11700,
+             "due_day": 10, "prima_balance": 30000,
              "reserve": 30000, "down_payment": 60000, "term": 12,
              "financing_type": "direct"}}
 ```
+
+`price` is the **list price**: when `project_id` is sent, the server applies
+that project's direct markup and returns it as `summary.price` while
+`summary.list_price` keeps the input. Clients that compute their own markup
+must not send `project_id`. For bank plans, `bank_id` selects the registry bank
+whose reference percentage fixes the prima, overriding `down_payment`.
 
 The endpoint runs the same pricing validation as contract creation, so an
 invalid plan answers the table above (`400` + `code`) instead of previewing a
@@ -197,6 +239,7 @@ Unauthenticated requests are rejected with `401` before the role is evaluated.
 | Approve/reject/undo payments | no | no | yes | yes |
 | Create/update/delete projects, lots, media and instructions | no | no | yes | yes |
 | Branding and general settings writes | no | no | yes | yes |
+| Financing bank registry (admin list/create/update/deactivate) | no | no | yes | yes |
 | Job status / assignment backfill | no | no | no | yes |
 
 The collaborator is deliberately excluded from the **Auditoría**, **Analytics**
@@ -278,6 +321,8 @@ User-account rules enforced by `UserHandler`:
 | `POST` | `/branding/logo` |
 | `DELETE` | `/branding/logo` |
 | `PUT` | `/settings` |
+| `GET`/`POST` | `/banks` |
+| `PATCH`/`DELETE` | `/banks/:id` |
 | `GET`/`POST` | `/projects/:project_id/drawings` |
 | `PATCH`/`DELETE` | `/drawings/:drawing_id` |
 | `GET`/`POST` | `/projects/:project_id/photos` |
@@ -564,9 +609,16 @@ must migrate to the `*_export` equivalents.
 `POST /payments/:payment_id/upload_receipt` accepts the receipt plus the
 seller's optional collection details: `amount` (declared received amount,
 partial allowed), `method` (`transfer`), `payment_date` (`YYYY-MM-DD`),
-`reference` (alias of `authorization_number`) and `note`. The payment moves to
-`submitted`; the balance only changes when an admin approves it, using the
-declared amount as the default when the approval does not send one.
+`reference` (alias of `authorization_number`) and `note`. It also requires
+exactly one bank reference: `bank_id` for a registry bank or `bank_name`
+(1–120 characters) when the payer's bank is not in the registry. Sending both,
+neither, or an unknown `bank_id` answers `400` with
+`code: RECEIPT_BANK_REQUIRED` or `code: RECEIPT_BANK_INVALID`; the same rule
+applies to the authenticated contract upload and the public reservation
+voucher. The payment moves to `submitted`; the balance only changes when an
+admin approves it, using the declared amount as the default when the approval
+does not send one. Payment responses expose `bank_id` and `bank_name`, and
+`GET /payments` accepts a `bank_id` filter.
 
 #### Referral reservations
 

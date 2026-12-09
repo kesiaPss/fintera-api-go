@@ -47,21 +47,22 @@ func publicTestProjects() []models.Project {
 	photoAlt := "Vista"
 	return []models.Project{
 		{
-			ID:                 1,
-			GUID:               "project-1",
-			Name:               "Residencial Los Pinos",
-			Description:        "Proyecto residencial de prueba",
-			ProjectType:        "residential",
-			Address:            "Tegucigalpa",
-			City:               &city,
-			Code:               &code,
-			CreatedAt:          createdAt,
-			InterestRate:       12.5,
-			CommissionRate:     3,
-			PricePerSquareUnit: 150,
-			MeasurementUnit:    "m2",
-			IsPublished:        true,
-			IsActive:           true,
+			ID:                           1,
+			GUID:                         "project-1",
+			Name:                         "Residencial Los Pinos",
+			Description:                  "Proyecto residencial de prueba",
+			ProjectType:                  "residential",
+			Address:                      "Tegucigalpa",
+			City:                         &city,
+			Code:                         &code,
+			CreatedAt:                    createdAt,
+			InterestRate:                 12.5,
+			CommissionRate:               3,
+			PricePerSquareUnit:           150,
+			DirectFinancingMarkupPercent: 10,
+			MeasurementUnit:              "m2",
+			IsPublished:                  true,
+			IsActive:                     true,
 			Lots: []models.Lot{
 				{ID: 1, GUID: "lot-1", Name: "Lote 1", Status: models.LotStatusAvailable, Length: 10, Width: 20, Price: 30000},
 				{ID: 2, GUID: "lot-2", Name: "Lote 2", Status: models.LotStatusReserved, Length: 10, Width: 20, Price: 40000, OverridePrice: &overridePrice},
@@ -127,6 +128,9 @@ func TestPublicCatalogService_ListProjects(t *testing.T) {
 	if project.Code == nil || *project.Code != "RTP-2025" {
 		t.Errorf("code = %v, want RTP-2025", project.Code)
 	}
+	if project.DirectFinancingMarkupPercent != 10 {
+		t.Errorf("direct_financing_markup_percent = %v, want 10", project.DirectFinancingMarkupPercent)
+	}
 	if project.Description != "Proyecto residencial de prueba" {
 		t.Errorf("description = %q", project.Description)
 	}
@@ -173,6 +177,9 @@ func TestPublicProjectResponseLegacyProject(t *testing.T) {
 	}
 	if response.DrawingCount != 0 {
 		t.Errorf("drawing_count = %d, want 0", response.DrawingCount)
+	}
+	if response.DirectFinancingMarkupPercent != 0 {
+		t.Errorf("direct_financing_markup_percent = %v, want 0 for a legacy project", response.DirectFinancingMarkupPercent)
 	}
 	if response.Stats.TotalLots != 0 || response.Stats.AvailableLots != 0 {
 		t.Errorf("stats = %+v, want zero", response.Stats)

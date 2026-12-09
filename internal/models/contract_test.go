@@ -5,6 +5,25 @@ import (
 	"time"
 )
 
+func TestContractResponseExposesTheRegistryBank(t *testing.T) {
+	bankID := uint(4)
+	bankName := "BAC Credomatic"
+	contract := Contract{ID: 1, BankID: &bankID, BankName: &bankName}
+	response := contract.ToResponse()
+	if response.BankID == nil || *response.BankID != bankID {
+		t.Errorf("bank_id = %v, want %d", response.BankID, bankID)
+	}
+	if response.BankName == nil || *response.BankName != bankName {
+		t.Errorf("bank_name = %v, want %q", response.BankName, bankName)
+	}
+
+	legacyContract := Contract{ID: 1}
+	legacy := legacyContract.ToResponse()
+	if legacy.BankID != nil {
+		t.Errorf("legacy bank_id = %v, want nil", legacy.BankID)
+	}
+}
+
 func TestContractResponse_HoldExpiresAt(t *testing.T) {
 	previous := SettingsPolicySnapshot()
 	t.Cleanup(func() { restorePolicy(t, previous.HoldHours) })

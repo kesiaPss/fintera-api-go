@@ -25,6 +25,8 @@ var (
 	ErrInvalidSupportEmail       = errors.New("el correo de soporte no es válido")
 	ErrInvalidHoldHours          = errors.New("el bloqueo de reserva debe estar entre 1 y 720 horas")
 	ErrInvalidMinAmount          = errors.New("el monto mínimo de reserva no puede ser negativo")
+	ErrInvalidReservationTarget  = errors.New("el monto objetivo de reserva no puede ser negativo")
+	ErrInvalidFinancingMarkup    = errors.New("el recargo de financiamiento directo debe estar entre 0 y 100")
 	ErrInvalidPaymentWindow      = errors.New("las ventanas de vencimiento deben estar entre 1 y 365 días y en orden creciente")
 	ErrInvalidCashPaymentWindow  = errors.New("el vencimiento del pago de contado debe estar entre 1 y 100 meses")
 	ErrInvalidPercentRange       = errors.New("los porcentajes de pago inicial deben cumplir 0 < mínimo < máximo ≤ 100")
@@ -253,6 +255,12 @@ func validateGeneralSettings(settings *models.GeneralSettings) error {
 	}
 	if settings.ReservationMinAmount < 0 {
 		return ErrInvalidMinAmount
+	}
+	if settings.ReservationTargetAmount < 0 {
+		return ErrInvalidReservationTarget
+	}
+	if settings.DirectFinancingMarkupPercent < 0 || settings.DirectFinancingMarkupPercent > models.MaxSettingsPercent {
+		return ErrInvalidFinancingMarkup
 	}
 	if settings.ReservationDueDays < 1 || settings.ReservationDueDays > 365 {
 		return ErrInvalidPaymentWindow

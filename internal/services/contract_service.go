@@ -32,6 +32,7 @@ type ContractService struct {
 	assignmentSvc   *AssignmentService
 	commissionSvc   *CommissionService
 	identityDocSvc  *IdentityDocumentService
+	bankSvc         *BankService
 	runInTx         repository.TransactionRunner
 }
 
@@ -109,6 +110,22 @@ func (s *ContractService) WithRepositories(repos *repository.Repositories) *Cont
 func (s *ContractService) SetIdentityDocumentService(identity *IdentityDocumentService) {
 	s.identityDocSvc = identity
 
+}
+
+// SetBankService wires the financing bank registry. Keeping it as a setter
+// preserves the constructor used by focused unit tests.
+func (s *ContractService) SetBankService(bank *BankService) {
+	s.bankSvc = bank
+}
+
+// ResolveActiveBank returns an active registry bank, or ErrBankNotFound /
+// ErrBankInactive. The handler uses it so create and update share the same
+// check as the service.
+func (s *ContractService) ResolveActiveBank(ctx context.Context, id uint) (*models.Bank, error) {
+	if s.bankSvc == nil {
+		return nil, ErrBankNotFound
+	}
+	return s.bankSvc.ResolveActive(ctx, id)
 }
 
 // ContractAssignmentInput carries the assignment-related reservation fields
@@ -516,9 +533,41 @@ func (s *ContractService) Create(ctx context.Context, contract *models.Contract,
 	// Create contract
 	// Amount comes from the request or the lot's effective price; the initial
 	// balance is the full debt, reduced as payments are approved.
-	if contract.Amount == nil || *contract.Amount == 0 {
+	amountProvided := contract.Amount != nil && *contract.Amount != 0
+	if !amountProvided {
 		price := lot.EffectivePrice()
 		contract.Amount = &price
+	}
+
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	// Direct financing carries the project markup; cash and bank keep the list
+	// price. A negotiated amount (sent explicitly) is already net.
+	if ft == models.FinancingTypeDirect && !amountProvided {
+		markedUp := ApplyDirectMarkup(*contract.Amount, lot.Project.DirectFinancingMarkupPercent)
+		contract.Amount = &markedUp
+	}
+
+	// A bank reservation references an active registry bank; the prima is fixed
+	// at its reference percentage and the name is derived from the registry.
+	if ft == models.FinancingTypeBank {
+		if contract.BankID == nil || *contract.BankID == 0 {
+			return ErrBankRequired
+		}
+		bank, err := s.ResolveActiveBank(ctx, *contract.BankID)
+		if err != nil {
+			return err
+		}
+		bankName := bank.Name
+		reference := bank.ReferenceDownPaymentPercent
+		prima := BankPrima(*contract.Amount, reference)
+		contract.BankID = &bank.ID
+		contract.BankName = &bankName
+		contract.BankReferencePercent = &reference
+		contract.DownPayment = &prima
+	} else {
+		contract.BankID = nil
+		contract.BankReferencePercent = nil
+		contract.BankName = nil
 	}
 
 	if err := ValidateContractPricing(contract); err != nil {
@@ -1748,6 +1797,9 @@ func (s *ContractService) adjustConditionsLocked(ctx context.Context, guid strin
 	if input.LotPrice <= 0 {
 		return nil, ErrInvalidConditionsPrice
 	}
+	if err := s.ensureBankReference(ctx, contract); err != nil {
+		return nil, err
+	}
 
 	payments, err := s.paymentRepo.FindByContract(ctx, contract.ID)
 	if err != nil {
@@ -1784,7 +1836,20 @@ func (s *ContractService) adjustConditionsLocked(ctx context.Context, guid strin
 		}
 	}
 
+	bankFixed := strings.EqualFold(contract.FinancingType, models.FinancingTypeBank) &&
+		contract.BankID != nil && contract.BankReferencePercent != nil
 	prima := roundCents(input.LotPrice * input.DownPaymentPercent / 100)
+	if bankFixed {
+		reference := *contract.BankReferencePercent
+		if math.Abs(input.DownPaymentPercent-reference) > moneyTolerance {
+			return nil, pricingError(
+				PricingErrDownPaymentPercentFixedByBank,
+				fmt.Sprintf("la prima del banco está fijada en %.2f%% del precio", reference),
+				map[string]any{"bank_reference_percent": reference},
+			)
+		}
+		prima = BankPrima(input.LotPrice, reference)
+	}
 	candidate := *contract
 	candidate.Amount = &input.LotPrice
 	candidate.DownPayment = &prima
@@ -1973,11 +2038,35 @@ func (s *ContractService) regenerateUnpaidSchedule(ctx context.Context, contract
 	return len(rows), nil
 }
 
+// ensureBankReference loads the registry percentage of a bank contract that
+// was created before pricing needed it. It accepts any existing bank, because
+// a contract keeps its fixed prima even if the bank was later deactivated.
+func (s *ContractService) ensureBankReference(ctx context.Context, contract *models.Contract) error {
+	if contract == nil || contract.BankID == nil || contract.BankReferencePercent != nil {
+		return nil
+	}
+	if s.bankSvc == nil {
+		return ErrBankNotFound
+	}
+	bank, err := s.bankSvc.Resolve(ctx, *contract.BankID)
+	if err != nil {
+		return err
+	}
+	reference := bank.ReferenceDownPaymentPercent
+	name := bank.Name
+	contract.BankReferencePercent = &reference
+	contract.BankName = &name
+	return nil
+}
+
 // applyApproveConditions overlays the negotiated values on a pending contract
 // and validates the result with the same pricing policy used everywhere else.
 func (s *ContractService) applyApproveConditions(ctx context.Context, contract *models.Contract, input *ApproveConditionsInput) error {
 	if input == nil {
 		return nil
+	}
+	if err := s.ensureBankReference(ctx, contract); err != nil {
+		return err
 	}
 	if input.ReserveAmount != nil && contract.ReserveAmount != nil &&
 		roundCents(*input.ReserveAmount) != roundCents(*contract.ReserveAmount) {
@@ -2001,12 +2090,31 @@ func (s *ContractService) applyApproveConditions(ctx context.Context, contract *
 		}
 		contract.Amount = input.LotPrice
 	}
+	bankFixed := strings.EqualFold(contract.FinancingType, models.FinancingTypeBank) &&
+		contract.BankID != nil && contract.BankReferencePercent != nil
 	if input.DownPaymentPercent != nil {
 		price := floatValue(contract.Amount)
 		if price <= 0 {
 			return ErrInvalidConditionsPrice
 		}
-		prima := roundCents(price * (*input.DownPaymentPercent) / 100)
+		if bankFixed {
+			reference := *contract.BankReferencePercent
+			if math.Abs(*input.DownPaymentPercent-reference) > moneyTolerance {
+				return pricingError(
+					PricingErrDownPaymentPercentFixedByBank,
+					fmt.Sprintf("la prima del banco está fijada en %.2f%% del precio", reference),
+					map[string]any{"bank_reference_percent": reference},
+				)
+			}
+			prima := BankPrima(price, reference)
+			contract.DownPayment = &prima
+		} else {
+			prima := roundCents(price * (*input.DownPaymentPercent) / 100)
+			contract.DownPayment = &prima
+		}
+	} else if bankFixed && input.LotPrice != nil {
+		// A negotiated price re-derives the bank's fixed prima.
+		prima := BankPrima(floatValue(contract.Amount), *contract.BankReferencePercent)
 		contract.DownPayment = &prima
 	}
 	if input.ReserveAmount != nil {

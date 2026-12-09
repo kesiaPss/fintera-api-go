@@ -1,8 +1,12 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -108,14 +112,20 @@ func (h *ProjectHandler) Show(c *gin.Context) {
 func (h *ProjectHandler) Create(c *gin.Context) {
 	var project models.Project
 
+	raw, err := bufferJSONBody(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Error leyendo el cuerpo de la solicitud: " + err.Error()})
+		return
+	}
 	if err := BindNestedOrFlat(c, "project", &project); err != nil {
 		WriteBindError(c, err, "Invalid JSON format: ")
 		return
 	}
+	project.DirectFinancingMarkupProvided = projectMarkupProvided(raw)
 
 	actorID := middleware.GetUserID(c)
 	if err := h.projectService.Create(c.Request.Context(), &project, actorID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		writeProjectError(c, err)
 		return
 	}
 
@@ -136,20 +146,71 @@ func (h *ProjectHandler) Update(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("project_id"), 10, 32)
 	var project models.Project
 
+	raw, err := bufferJSONBody(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Error leyendo el cuerpo de la solicitud: " + err.Error()})
+		return
+	}
 	if err := BindNestedOrFlat(c, "project", &project); err != nil {
 		WriteBindError(c, err, "Invalid JSON format: ")
 		return
 	}
+	project.DirectFinancingMarkupProvided = projectMarkupProvided(raw)
 
 	project.ID = uint(id)
 
 	actorID := middleware.GetUserID(c)
 	if err := h.projectService.Update(c.Request.Context(), &project, actorID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		writeProjectError(c, err)
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"project": h.response(c.Request.Context(), &project)})
+}
+
+// bufferJSONBody reads the request body once and restores it, so a handler can
+// inspect which optional keys the client sent before binding the payload.
+func bufferJSONBody(c *gin.Context) ([]byte, error) {
+	if c.Request.Body == nil {
+		return nil, nil
+	}
+	raw, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		return nil, err
+	}
+	c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
+	return raw, nil
+}
+
+// projectMarkupProvided reports whether the payload carried the markup field,
+// in either the nested {"project": {...}} or the flat shape. It lets the
+// service tell an omitted value from an explicit 0.
+func projectMarkupProvided(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var probe struct {
+		DirectFinancingMarkupPercent *float64 `json:"direct_financing_markup_percent"`
+		Project                      *struct {
+			DirectFinancingMarkupPercent *float64 `json:"direct_financing_markup_percent"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return false
+	}
+	if probe.DirectFinancingMarkupPercent != nil {
+		return true
+	}
+	return probe.Project != nil && probe.Project.DirectFinancingMarkupPercent != nil
+}
+
+// writeProjectError maps the typed project validation failures to a 400.
+func writeProjectError(c *gin.Context, err error) {
+	if errors.Is(err, services.ErrInvalidProjectMarkup) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 }
 
 // @Summary Publish Project

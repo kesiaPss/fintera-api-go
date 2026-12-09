@@ -18,15 +18,19 @@ type Contract struct {
 	Amount          *float64 `gorm:"type:decimal" json:"amount"`
 	Balance         *float64 `gorm:"type:decimal" json:"balance"`
 	// Commission
-	CommissionAmount          float64    `json:"commission_amount" gorm:"type:decimal(15,2);default:0"`
-	CommissionPaidAt          *time.Time `gorm:"index" json:"commission_paid_at"`
-	CommissionPaidBy          *uint      `json:"commission_paid_by"`
-	CommissionOrigin          string     `gorm:"column:commission_origin;size:20;not null;default:direct" json:"commission_origin"`
-	CommissionAccrualDate     *time.Time `gorm:"column:commission_accrual_date;type:date" json:"commission_accrual_date"`
-	DownPayment               *float64   `gorm:"type:decimal" json:"down_payment"`
-	ReserveAmount             *float64   `gorm:"type:decimal" json:"reserve_amount"`
-	MaxPaymentDate            *time.Time `gorm:"type:date" json:"max_payment_date"` // for bank/cash: date by which customer will pay the rest
-	BankName                  *string    `gorm:"size:120" json:"bank_name"`
+	CommissionAmount      float64    `json:"commission_amount" gorm:"type:decimal(15,2);default:0"`
+	CommissionPaidAt      *time.Time `gorm:"index" json:"commission_paid_at"`
+	CommissionPaidBy      *uint      `json:"commission_paid_by"`
+	CommissionOrigin      string     `gorm:"column:commission_origin;size:20;not null;default:direct" json:"commission_origin"`
+	CommissionAccrualDate *time.Time `gorm:"column:commission_accrual_date;type:date" json:"commission_accrual_date"`
+	DownPayment           *float64   `gorm:"type:decimal" json:"down_payment"`
+	ReserveAmount         *float64   `gorm:"type:decimal" json:"reserve_amount"`
+	MaxPaymentDate        *time.Time `gorm:"type:date" json:"max_payment_date"` // for bank/cash: date by which customer will pay the rest
+	BankID                *uint      `gorm:"column:bank_id;index" json:"bank_id"`
+	BankName              *string    `gorm:"size:120" json:"bank_name"`
+	// BankReferencePercent is the registry bank's reference down-payment
+	// percentage, loaded while pricing a bank contract. It is never persisted.
+	BankReferencePercent      *float64   `gorm:"-" json:"-"`
 	BankCreditStatus          *string    `gorm:"size:30" json:"bank_credit_status"`
 	Currency                  string     `gorm:"default:HNL;not null" json:"currency"`
 	ApprovedAt                *time.Time `gorm:"index" json:"approved_at"`
@@ -247,6 +251,7 @@ type ContractResponse struct {
 	ReserveAmount          *float64                      `json:"reserve_amount"`
 	DownPayment            *float64                      `json:"down_payment"`
 	MaxPaymentDate         *string                       `json:"max_payment_date"`
+	BankID                 *uint                         `json:"bank_id"`
 	BankName               *string                       `json:"bank_name"`
 	BankCreditStatus       *string                       `json:"bank_credit_status"`
 	Status                 string                        `json:"status"`
@@ -322,6 +327,7 @@ func (c *Contract) ToResponse() ContractResponse {
 		ReserveAmount:     c.ReserveAmount,
 		DownPayment:       c.DownPayment,
 		MaxPaymentDate:    DateOnlyPtr(c.MaxPaymentDate),
+		BankID:            c.BankID,
 		BankName:          c.BankName,
 		BankCreditStatus:  c.BankCreditStatus,
 		Status:            c.Status,

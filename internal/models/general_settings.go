@@ -44,6 +44,11 @@ const (
 	DefaultPaymentTermMin            = 3
 	DefaultPaymentTermMax            = 24
 	DefaultReservationMinPercent     = 50
+	// Financing policy. The reservation target only seeds the client input; the
+	// API exposes it but keeps validating the percent-of-prima rule. The direct
+	// markup is the deployment default a new project snapshots.
+	DefaultReservationTargetAmount      = 100000
+	DefaultDirectFinancingMarkupPercent = 10
 )
 
 // MaxSettingsPercent is the upper bound of every percent-valued policy field.
@@ -56,6 +61,8 @@ type GeneralSettings struct {
 	SupportEmail                      string     `gorm:"column:support_email;size:160" json:"support_email"`
 	ReservationHoldHours              int        `gorm:"column:reservation_hold_hours;not null;default:48" json:"reservation_hold_hours"`
 	ReservationMinAmount              float64    `gorm:"column:reservation_min_amount;type:numeric(12,2);not null;default:5000" json:"reservation_min_amount"`
+	ReservationTargetAmount           float64    `gorm:"column:reservation_target_amount;type:numeric(12,2);not null;default:100000" json:"reservation_target_amount"`
+	DirectFinancingMarkupPercent      float64    `gorm:"column:direct_financing_markup_percent;type:numeric(5,2);not null;default:10" json:"direct_financing_markup_percent"`
 	DownPaymentMinPercent             float64    `gorm:"column:down_payment_min_percent;type:numeric(5,2);not null;default:10" json:"down_payment_min_percent"`
 	DownPaymentDefaultPercent         float64    `gorm:"column:down_payment_default_percent;type:numeric(5,2);not null;default:50" json:"down_payment_default_percent"`
 	DownPaymentMaxPercent             float64    `gorm:"column:down_payment_max_percent;type:numeric(5,2);not null;default:80" json:"down_payment_max_percent"`
@@ -94,6 +101,8 @@ type GeneralSettingsPatch struct {
 	SupportEmail                      *string    `json:"support_email"`
 	ReservationHoldHours              *int       `json:"reservation_hold_hours"`
 	ReservationMinAmount              *float64   `json:"reservation_min_amount"`
+	ReservationTargetAmount           *float64   `json:"reservation_target_amount"`
+	DirectFinancingMarkupPercent      *float64   `json:"direct_financing_markup_percent"`
 	DownPaymentMinPercent             *float64   `json:"down_payment_min_percent"`
 	DownPaymentDefaultPercent         *float64   `json:"down_payment_default_percent"`
 	DownPaymentMaxPercent             *float64   `json:"down_payment_max_percent"`
@@ -136,6 +145,12 @@ func (p *GeneralSettingsPatch) Apply(settings *GeneralSettings) {
 	}
 	if p.ReservationMinAmount != nil {
 		settings.ReservationMinAmount = *p.ReservationMinAmount
+	}
+	if p.ReservationTargetAmount != nil {
+		settings.ReservationTargetAmount = *p.ReservationTargetAmount
+	}
+	if p.DirectFinancingMarkupPercent != nil {
+		settings.DirectFinancingMarkupPercent = *p.DirectFinancingMarkupPercent
 	}
 	if p.DownPaymentMinPercent != nil {
 		settings.DownPaymentMinPercent = *p.DownPaymentMinPercent
@@ -246,6 +261,8 @@ func DefaultGeneralSettings() *GeneralSettings {
 		ID:                                1,
 		ReservationHoldHours:              DefaultReservationHoldHours,
 		ReservationMinAmount:              DefaultReservationMinAmount,
+		ReservationTargetAmount:           DefaultReservationTargetAmount,
+		DirectFinancingMarkupPercent:      DefaultDirectFinancingMarkupPercent,
 		DownPaymentMinPercent:             DefaultDownPaymentMinPercent,
 		DownPaymentDefaultPercent:         DefaultDownPaymentDefaultPercent,
 		DownPaymentMaxPercent:             DefaultDownPaymentMaxPercent,
@@ -279,6 +296,8 @@ type GeneralSettingsResponse struct {
 	SupportsPartialUpdates            bool    `json:"supports_partial_updates"`
 	ReservationHoldHours              int     `json:"reservation_hold_hours"`
 	ReservationMinAmount              float64 `json:"reservation_min_amount"`
+	ReservationTargetAmount           float64 `json:"reservation_target_amount"`
+	DirectFinancingMarkupPercent      float64 `json:"direct_financing_markup_percent"`
 	ReservationDueDays                int     `json:"reservation_due_days"`
 	DownPaymentDueDays                int     `json:"down_payment_due_days"`
 	DownPaymentDueDaysWithReservation int     `json:"down_payment_due_days_with_reservation"`
@@ -323,6 +342,8 @@ func (s *GeneralSettings) ToResponse() GeneralSettingsResponse {
 		SupportsPartialUpdates:            true,
 		ReservationHoldHours:              hours,
 		ReservationMinAmount:              nonNegative(s.ReservationMinAmount, DefaultReservationMinAmount),
+		ReservationTargetAmount:           nonNegative(s.ReservationTargetAmount, DefaultReservationTargetAmount),
+		DirectFinancingMarkupPercent:      percentInRangeOrDefault(s.DirectFinancingMarkupPercent, DefaultDirectFinancingMarkupPercent),
 		ReservationDueDays:                positive(s.ReservationDueDays, DefaultReservationDueDays),
 		DownPaymentDueDays:                positive(s.DownPaymentDueDays, DefaultDownPaymentDueDays),
 		DownPaymentDueDaysWithReservation: positive(s.DownPaymentDueDaysWithReservation, DefaultDownPaymentDueDaysWithReservation),
@@ -380,6 +401,16 @@ func percentOrDefault(value, fallback float64) float64 {
 	return value
 }
 
+// percentInRangeOrDefault keeps a percentage that may legitimately be zero
+// (such as the direct markup) and only falls back when it leaves the 0–100
+// range.
+func percentInRangeOrDefault(value, fallback float64) float64 {
+	if value < 0 || value > MaxSettingsPercent {
+		return fallback
+	}
+	return value
+}
+
 // primaDefaultPercent resolves the stored default prima into the configured
 // window. A row predating the column falls back to 50 clamped into the range,
 // so an older payload can never seed a prima outside the admin's bounds.
@@ -399,6 +430,8 @@ func (s *GeneralSettings) ToPolicy() SettingsPolicy {
 	return SettingsPolicy{
 		HoldHours:                         ReservationHoldHoursValue(s.ReservationHoldHours),
 		MinAmount:                         nonNegative(s.ReservationMinAmount, DefaultReservationMinAmount),
+		ReservationTargetAmount:           nonNegative(s.ReservationTargetAmount, DefaultReservationTargetAmount),
+		DirectFinancingMarkupPercent:      percentInRangeOrDefault(s.DirectFinancingMarkupPercent, DefaultDirectFinancingMarkupPercent),
 		ReservationDueDays:                positive(s.ReservationDueDays, DefaultReservationDueDays),
 		DownPaymentDueDays:                positive(s.DownPaymentDueDays, DefaultDownPaymentDueDays),
 		DownPaymentDueDaysWithReservation: positive(s.DownPaymentDueDaysWithReservation, DefaultDownPaymentDueDaysWithReservation),
@@ -444,6 +477,8 @@ func derefString(value *string) string {
 type SettingsPolicy struct {
 	HoldHours                         int
 	MinAmount                         float64
+	ReservationTargetAmount           float64
+	DirectFinancingMarkupPercent      float64
 	ReservationDueDays                int
 	DownPaymentDueDays                int
 	DownPaymentDueDaysWithReservation int
@@ -567,6 +602,8 @@ func defaultSettingsPolicy() SettingsPolicy {
 	return SettingsPolicy{
 		HoldHours:                         DefaultReservationHoldHours,
 		MinAmount:                         DefaultReservationMinAmount,
+		ReservationTargetAmount:           DefaultReservationTargetAmount,
+		DirectFinancingMarkupPercent:      DefaultDirectFinancingMarkupPercent,
 		BankPaymentDueMonths:              DefaultBankPaymentDueMonths,
 		CashPaymentDueMonths:              DefaultCashPaymentDueMonths,
 		ReservationDueDays:                DefaultReservationDueDays,

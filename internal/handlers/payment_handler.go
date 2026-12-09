@@ -79,7 +79,38 @@ func receiptDetailsFromRequest(c *gin.Context) (services.PaymentReceiptDetails, 
 		}
 		details.PaymentDate = &date
 	}
+	if raw := strings.TrimSpace(c.Request.FormValue("bank_id")); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || parsed == 0 {
+			return details, services.ErrReceiptBankInvalid
+		}
+		value := uint(parsed)
+		details.BankID = &value
+	}
+	details.BankName = strings.TrimSpace(c.Request.FormValue("bank_name"))
+	if details.BankID != nil && details.BankName != "" {
+		return details, services.ErrReceiptBankInvalid
+	}
+	if details.BankID == nil && details.BankName == "" {
+		return details, services.ErrReceiptBankRequired
+	}
+	if len([]rune(details.BankName)) > services.MaxBankNameLength {
+		return details, services.ErrReceiptBankInvalid
+	}
 	return details, nil
+}
+
+// writeReceiptError maps the bank-reference rules to 400 with a stable code;
+// other upload failures keep the caller's status.
+func writeReceiptError(c *gin.Context, err error, fallbackStatus int) {
+	switch {
+	case errors.Is(err, services.ErrReceiptBankRequired):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "RECEIPT_BANK_REQUIRED"})
+	case errors.Is(err, services.ErrReceiptBankInvalid):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "RECEIPT_BANK_INVALID"})
+	default:
+		c.JSON(fallbackStatus, gin.H{"error": err.Error()})
+	}
 }
 
 // @Summary List Payments
@@ -91,6 +122,7 @@ func receiptDetailsFromRequest(c *gin.Context) (services.PaymentReceiptDetails, 
 // @Param per_page query int false "Items per page" default(20)
 // @Param status query string false "Filter by status"
 // @Param overdue_bucket query string false "Filter pending overdue payments by age bucket (30, 60 or 90)"
+// @Param bank_id query int false "Filter by the registry bank that originated the receipt"
 // @Param search_term query string false "Search by applicant name, email, phone, identity, payment description, lot, project, or contract id/guid"
 // @Success 200 {object} map[string]interface{}
 // @Security BearerAuth
@@ -101,6 +133,9 @@ func (h *PaymentHandler) Index(c *gin.Context) {
 	query.Filters["start_date"] = c.Query("start_date")
 	query.Filters["end_date"] = c.Query("end_date")
 	query.Filters["overdue_bucket"] = c.Query("overdue_bucket")
+	if bankID := strings.TrimSpace(c.Query("bank_id")); bankID != "" {
+		query.Filters["bank_id"] = bankID
+	}
 
 	if search := c.Query("search"); search != "" {
 		query.Filters["search_term"] = search
@@ -306,6 +341,8 @@ func (h *PaymentHandler) Reject(c *gin.Context) {
 // @Param method formData string false "Payment method" Enums(transfer)
 // @Param payment_date formData string false "Payment date (YYYY-MM-DD)"
 // @Param reference formData string false "Bank reference / authorization number"
+// @Param bank_id formData int false "Registry bank that originated the payment"
+// @Param bank_name formData string false "Free-text bank when it is not in the registry (1-120 characters)"
 // @Param note formData string false "Optional collection note"
 // @Success 200 {object} map[string]string
 // @Security BearerAuth
@@ -363,7 +400,7 @@ func (h *PaymentHandler) UploadReceipt(c *gin.Context) {
 
 	details, err := receiptDetailsFromRequest(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeReceiptError(c, err, http.StatusBadRequest)
 		return
 	}
 
@@ -374,7 +411,7 @@ func (h *PaymentHandler) UploadReceipt(c *gin.Context) {
 	}
 
 	if err := h.paymentService.UpdateReceipt(c.Request.Context(), uint(id), path, details, middleware.GetUserID(c)); err != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		writeReceiptError(c, err, http.StatusUnprocessableEntity)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Comprobante subido exitosamente"})
@@ -419,7 +456,7 @@ func (h *PaymentHandler) UploadPublicReservationReceipt(c *gin.Context) {
 
 	details, err := receiptDetailsFromRequest(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeReceiptError(c, err, http.StatusBadRequest)
 		return
 	}
 
@@ -430,7 +467,7 @@ func (h *PaymentHandler) UploadPublicReservationReceipt(c *gin.Context) {
 	}
 
 	if err := h.paymentService.UpdateReceipt(c.Request.Context(), uint(id), path, details, 0); err != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		writeReceiptError(c, err, http.StatusUnprocessableEntity)
 		return
 	}
 

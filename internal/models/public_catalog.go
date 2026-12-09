@@ -15,23 +15,26 @@ type PublicProjectStats struct {
 // PublicProjectResponse is the privacy-safe project payload for the customer
 // portal. Admin-only fields (rates, commissions, notes) never appear here.
 type PublicProjectResponse struct {
-	GUID               string             `json:"guid"`
-	Name               string             `json:"name"`
-	Description        string             `json:"description"`
-	ProjectType        string             `json:"project_type"`
-	Address            string             `json:"address"`
-	City               *string            `json:"city"`
-	Code               *string            `json:"code"`
-	DeliveryDate       *string            `json:"delivery_date"`
-	CreatedAt          time.Time          `json:"created_at"`
-	PricePerSquareUnit float64            `json:"price_per_square_unit"`
-	MeasurementUnit    string             `json:"measurement_unit"`
-	PriceFrom          *float64           `json:"price_from"`
-	PriceTo            *float64           `json:"price_to"`
-	DrawingCount       int                `json:"drawing_count"`
-	Stats              PublicProjectStats `json:"stats"`
-	Photos             []PhotoResponse    `json:"photos"`
-	PhotoCount         int                `json:"photo_count"`
+	GUID               string    `json:"guid"`
+	Name               string    `json:"name"`
+	Description        string    `json:"description"`
+	ProjectType        string    `json:"project_type"`
+	Address            string    `json:"address"`
+	City               *string   `json:"city"`
+	Code               *string   `json:"code"`
+	DeliveryDate       *string   `json:"delivery_date"`
+	CreatedAt          time.Time `json:"created_at"`
+	PricePerSquareUnit float64   `json:"price_per_square_unit"`
+	// DirectFinancingMarkupPercent lets the portals disclose the cash versus
+	// financed price and mirror the local fallback. Existing projects expose 0.
+	DirectFinancingMarkupPercent float64            `json:"direct_financing_markup_percent"`
+	MeasurementUnit              string             `json:"measurement_unit"`
+	PriceFrom                    *float64           `json:"price_from"`
+	PriceTo                      *float64           `json:"price_to"`
+	DrawingCount                 int                `json:"drawing_count"`
+	Stats                        PublicProjectStats `json:"stats"`
+	Photos                       []PhotoResponse    `json:"photos"`
+	PhotoCount                   int                `json:"photo_count"`
 }
 
 // PublicLotBoundaries is the N/S/E/W boundary text exposed for a lot.

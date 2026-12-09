@@ -42,6 +42,8 @@ type generalSettingsUpdateRequest struct {
 	SupportEmail                      *string  `json:"support_email"`
 	ReservationHoldHours              *int     `json:"reservation_hold_hours"`
 	ReservationMinAmount              *float64 `json:"reservation_min_amount"`
+	ReservationTargetAmount           *float64 `json:"reservation_target_amount"`
+	DirectFinancingMarkupPercent      *float64 `json:"direct_financing_markup_percent"`
 	ReservationDueDays                *int     `json:"reservation_due_days"`
 	DownPaymentDueDays                *int     `json:"down_payment_due_days"`
 	DownPaymentDueDaysWithReservation *int     `json:"down_payment_due_days_with_reservation"`
@@ -75,6 +77,8 @@ func isSettingsValidationError(err error) bool {
 		errors.Is(err, services.ErrInvalidSupportEmail) ||
 		errors.Is(err, services.ErrInvalidHoldHours) ||
 		errors.Is(err, services.ErrInvalidMinAmount) ||
+		errors.Is(err, services.ErrInvalidReservationTarget) ||
+		errors.Is(err, services.ErrInvalidFinancingMarkup) ||
 		errors.Is(err, services.ErrInvalidPaymentWindow) ||
 		errors.Is(err, services.ErrInvalidCashPaymentWindow) ||
 		errors.Is(err, services.ErrInvalidPercentRange) ||
@@ -126,6 +130,8 @@ func (h *GeneralSettingsHandler) Update(c *gin.Context) {
 		SupportEmail:                      req.SupportEmail,
 		ReservationHoldHours:              req.ReservationHoldHours,
 		ReservationMinAmount:              req.ReservationMinAmount,
+		ReservationTargetAmount:           req.ReservationTargetAmount,
+		DirectFinancingMarkupPercent:      req.DirectFinancingMarkupPercent,
 		ReservationDueDays:                req.ReservationDueDays,
 		DownPaymentDueDays:                req.DownPaymentDueDays,
 		DownPaymentDueDaysWithReservation: req.DownPaymentDueDaysWithReservation,

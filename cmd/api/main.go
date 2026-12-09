@@ -270,6 +270,9 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 		// General settings (public read; writes are admin-only below)
 		v1.GET("/settings", h.Settings.Show)
 
+		// Active financing banks (public read; the admin catalog is below).
+		v1.GET("/public/banks", h.Bank.PublicIndex)
+
 		// Authentication (public)
 		auth := v1.Group("/auth")
 		{
@@ -435,6 +438,12 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 
 				// General settings (admin and collaborator)
 				adminCollaborator.PUT("/settings", h.Settings.Update)
+
+				// Financing bank registry (admin and collaborator)
+				adminCollaborator.GET("/banks", h.Bank.Index)
+				adminCollaborator.POST("/banks", h.Bank.Create)
+				adminCollaborator.PATCH("/banks/:id", h.Bank.Update)
+				adminCollaborator.DELETE("/banks/:id", h.Bank.Delete)
 
 				// Project media (admin and collaborator)
 				adminCollaborator.GET("/projects/:project_id/drawings", h.Media.ListDrawings)

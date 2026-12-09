@@ -573,6 +573,197 @@ const docTemplate = `{
                 }
             }
         },
+        "/banks": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Admin catalog of every financing bank, active or deactivated (admin and collaborator).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Banks"
+                ],
+                "summary": "List banks",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Add a financing bank with its reference down-payment percentage (admin and collaborator).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Banks"
+                ],
+                "summary": "Create bank",
+                "parameters": [
+                    {
+                        "description": "Bank data",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.bankRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/banks/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deactivate a financing bank. Banks referenced by contracts are kept and the request is rejected (admin and collaborator).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Banks"
+                ],
+                "summary": "Delete bank",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Bank ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Edit a financing bank; omitted fields keep their stored value (admin and collaborator).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Banks"
+                ],
+                "summary": "Update bank",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Bank ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Bank data",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.bankRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/branding": {
             "get": {
                 "description": "Get the global application branding (public)",
@@ -2841,6 +3032,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "integer",
+                        "description": "Filter by the registry bank that originated the receipt",
+                        "name": "bank_id",
+                        "in": "query"
+                    },
+                    {
                         "type": "string",
                         "description": "Search by applicant name, email, phone, identity, payment description, lot, project, or contract id/guid",
                         "name": "search_term",
@@ -3124,6 +3321,18 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Bank reference / authorization number",
                         "name": "reference",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Registry bank that originated the payment",
+                        "name": "bank_id",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Free-text bank when it is not in the registry (1-120 characters)",
+                        "name": "bank_name",
                         "in": "formData"
                     },
                     {
@@ -5340,6 +5549,27 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/banks": {
+            "get": {
+                "description": "Public catalog of the active financing banks ordered by name.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Public Catalog"
+                ],
+                "summary": "List active banks",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/public/financing/preview": {
             "get": {
                 "description": "Payment schedule a plan would generate, computed by the same code that builds the real schedule (no auth). Rejects plans the pricing policy would refuse, with the same error codes as contract creation.",
@@ -5353,7 +5583,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "number",
-                        "description": "Lot price",
+                        "description": "Lot list price (the server applies the project markup)",
                         "name": "price",
                         "in": "query",
                         "required": true
@@ -5366,7 +5596,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "number",
-                        "description": "Total down payment, reservation included",
+                        "description": "Total down payment, reservation included (bank_id overrides it)",
                         "name": "down_payment",
                         "in": "query"
                     },
@@ -5385,6 +5615,18 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Project numeric id or GUID whose direct markup is applied (direct plans only)",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Registry bank whose reference percentage fixes the prima (bank plans only)",
+                        "name": "bank_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Balance due date for bank/cash plans (YYYY-MM-DD)",
                         "name": "max_payment_date",
                         "in": "query"
@@ -5394,8 +5636,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/handlers.financingPreviewResponse"
                         }
                     },
                     "400": {
@@ -8223,6 +8464,9 @@ const docTemplate = `{
                 "bank_credit_status": {
                     "type": "string"
                 },
+                "bank_id": {
+                    "type": "integer"
+                },
                 "bank_name": {
                     "type": "string"
                 },
@@ -8307,6 +8551,23 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.bankRequest": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "name": {
+                    "type": "string",
+                    "example": "BAC Credomatic"
+                },
+                "reference_down_payment_percent": {
+                    "type": "number",
+                    "example": 10
+                }
+            }
+        },
         "handlers.brandingUpdateRequest": {
             "type": "object",
             "properties": {
@@ -8333,6 +8594,75 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.financingPreviewPayment": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "number"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "due_date": {
+                    "type": "string"
+                },
+                "payment_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.financingPreviewResponse": {
+            "type": "object",
+            "properties": {
+                "payments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.financingPreviewPayment"
+                    }
+                },
+                "summary": {
+                    "$ref": "#/definitions/handlers.financingPreviewSummary"
+                }
+            }
+        },
+        "handlers.financingPreviewSummary": {
+            "type": "object",
+            "properties": {
+                "down_payment": {
+                    "type": "number"
+                },
+                "due_day": {
+                    "type": "integer"
+                },
+                "financed": {
+                    "type": "number"
+                },
+                "financing_type": {
+                    "type": "string"
+                },
+                "list_price": {
+                    "type": "number"
+                },
+                "monthly": {
+                    "type": "number"
+                },
+                "payment_count": {
+                    "type": "integer"
+                },
+                "price": {
+                    "type": "number"
+                },
+                "prima_balance": {
+                    "type": "number"
+                },
+                "reserve": {
+                    "type": "number"
+                },
+                "term": {
+                    "type": "integer"
+                }
+            }
+        },
         "handlers.generalSettingsUpdateRequest": {
             "type": "object",
             "properties": {
@@ -8347,6 +8677,9 @@ const docTemplate = `{
                 },
                 "default_locale": {
                     "type": "string"
+                },
+                "direct_financing_markup_percent": {
+                    "type": "number"
                 },
                 "down_payment_default_percent": {
                     "type": "number"
@@ -8400,6 +8733,9 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "reservation_min_percent": {
+                    "type": "number"
+                },
+                "reservation_target_amount": {
                     "type": "number"
                 },
                 "support_email": {
@@ -8555,6 +8891,9 @@ const docTemplate = `{
                 },
                 "bank_credit_status": {
                     "type": "string"
+                },
+                "bank_id": {
+                    "type": "integer"
                 },
                 "bank_name": {
                     "type": "string"
@@ -8817,6 +9156,9 @@ const docTemplate = `{
                 },
                 "bank_credit_status": {
                     "type": "string"
+                },
+                "bank_id": {
+                    "type": "integer"
                 },
                 "bank_name": {
                     "type": "string"
@@ -9277,6 +9619,12 @@ const docTemplate = `{
                 "authorization_number": {
                     "type": "string"
                 },
+                "bank_id": {
+                    "type": "integer"
+                },
+                "bank_name": {
+                    "type": "string"
+                },
                 "collection_note": {
                     "type": "string"
                 },
@@ -9438,6 +9786,12 @@ const docTemplate = `{
                 "authorization_number": {
                     "type": "string"
                 },
+                "bank_id": {
+                    "type": "integer"
+                },
+                "bank_name": {
+                    "type": "string"
+                },
                 "collection_note": {
                     "type": "string"
                 },
@@ -9518,6 +9872,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "authorization_number": {
+                    "type": "string"
+                },
+                "bank_id": {
+                    "type": "integer"
+                },
+                "bank_name": {
                     "type": "string"
                 },
                 "collection_note": {
@@ -9658,6 +10018,10 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "direct_financing_markup_percent": {
+                    "description": "DirectFinancingMarkupPercent snapshots the deployment markup when the\nproject is created. Existing projects keep 0 so their contracts do not\nchange price.",
+                    "type": "number"
+                },
                 "guid": {
                     "type": "string"
                 },
@@ -9738,6 +10102,9 @@ const docTemplate = `{
                 },
                 "description": {
                     "type": "string"
+                },
+                "direct_financing_markup_percent": {
+                    "type": "number"
                 },
                 "guid": {
                     "type": "string"
