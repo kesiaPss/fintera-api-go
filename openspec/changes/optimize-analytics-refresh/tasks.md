@@ -30,7 +30,7 @@
 - [x] 5.1 In `pkg/logger/gorm.go`, detect `errors.Is(err, gorm.ErrRecordNotFound)` and log it at debug/info without the `SQL Error` label; add a unit test
 - [x] 5.2 Make `logger.Setup` emit structured JSON in every deployed environment (text only when `LOG_FORMAT=text`), so the collector receives a true `level`/`severity`; add a test for the production environment
 - [x] 5.3 Pass `cfg.Environment` into `database.Connect` and use it for the GORM log level instead of `os.Getenv("ENVIRONMENT")`; verify production does not emit per-query INFO logs
-- [ ] 5.4 Gate `LOG_FILE` on environment: `logger.Setup(env)` (currently ignores its argument in `newHandler`) opens the `LOG_FILE` sink only when `env != "production"`; in production the file is not opened, a single Warn is logged when `LOG_FILE` is set but ignored, and stdout remains the only sink. Add tests for production (file not created) and development (file created and receives records). Update `docs/guides/operations.md` (the `LOG_FILE` paragraph) and `docs/guides/development.md` to say the variable is for local runs only
+- [x] 5.4 Gate `LOG_FILE` on environment: `logger.Setup` opens the sink only when `env != "production"`; in production the file is never created (a previous sink is closed) and one warning is logged, while stdout remains the only sink. Tests: `TestLogFileIgnoredInProduction` (file is not created) and `TestLogFileProductionClosesPreviousSink`, alongside the existing development tests. Docs updated in `docs/guides/operations.md` and `docs/guides/development.md` to say the variable is for local runs only
 
 ## 6. Verification and docs
 

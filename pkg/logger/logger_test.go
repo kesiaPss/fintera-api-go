@@ -123,3 +123,42 @@ func TestLogLevelFromEnvironment(t *testing.T) {
 		}
 	}
 }
+
+// TestLogFileIgnoredInProduction covers the deployment guard: production must
+// log through stdout for the platform collector and never create the file.
+func TestLogFileIgnoredInProduction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trace.log")
+	t.Setenv("LOG_FILE", path)
+	t.Setenv("LOG_FORMAT", "")
+
+	Setup("production")
+	t.Cleanup(Close)
+
+	Info("production record")
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("production must not create LOG_FILE, stat error: %v", err)
+	}
+	if logFile != nil {
+		t.Fatal("production must not keep an open LOG_FILE sink")
+	}
+}
+
+// TestLogFileProductionClosesPreviousSink reconfiguring into production closes
+// a file opened by an earlier local setup instead of leaking the handle.
+func TestLogFileProductionClosesPreviousSink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trace.log")
+	t.Setenv("LOG_FILE", path)
+
+	Setup("development")
+	if logFile == nil {
+		t.Fatal("development setup should open LOG_FILE")
+	}
+
+	Setup("production")
+	t.Cleanup(Close)
+
+	if logFile != nil {
+		t.Fatal("switching to production must close the previous LOG_FILE sink")
+	}
+}

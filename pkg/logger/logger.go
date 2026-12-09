@@ -27,33 +27,49 @@ var (
 // Setup initializes the global logger based on the environment. Deployed
 // environments always emit structured JSON so the collector receives a true
 // severity field; local text logs are opt-in with LOG_FORMAT=text, and LOG_FILE
-// keeps a second, greppable copy of every record. Re-running Setup replaces the
-// previously opened LOG_FILE sink.
+// keeps a second, greppable copy of every record in non-production
+// environments. Re-running Setup replaces the previously opened LOG_FILE sink.
 func Setup(env string) {
 	l := slog.New(newHandler(env))
 	current.Store(l)
 	slog.SetDefault(l)
+
+	if env == "production" && strings.TrimSpace(os.Getenv("LOG_FILE")) != "" {
+		Warn("LOG_FILE is set but ignored in production; logging to stdout only")
+	}
 }
 
-func newHandler(_ string) slog.Handler {
+func newHandler(env string) slog.Handler {
 	opts := &slog.HandlerOptions{
 		Level: logLevel(),
 	}
 
-	out := logOutput()
+	out := logOutput(env)
 	if os.Getenv("LOG_FORMAT") == "text" {
 		return slog.NewTextHandler(out, opts)
 	}
 	return slog.NewJSONHandler(out, opts)
 }
 
-// logOutput returns where records are written. Records always reach stdout; when
-// LOG_FILE names a usable path they are duplicated into that file, so a local
-// run can be grepped after the terminal has scrolled past it. An unusable path
-// warns on stderr and degrades to stdout only.
-func logOutput() io.Writer {
+// logOutput returns where records are written. Records always reach stdout.
+// Outside production, a usable LOG_FILE duplicates them into that file so a
+// local run can be grepped after the terminal has scrolled past it; an unusable
+// path warns on stderr and degrades to stdout only. Production ignores LOG_FILE
+// entirely: deployed records must reach the platform collector through stdout,
+// and a file copy would only consume disk.
+func logOutput(env string) io.Writer {
 	path := strings.TrimSpace(os.Getenv("LOG_FILE"))
 	if path == "" {
+		logFileMu.Lock()
+		defer logFileMu.Unlock()
+		closeFile()
+		return os.Stdout
+	}
+
+	if env == "production" {
+		logFileMu.Lock()
+		defer logFileMu.Unlock()
+		closeFile()
 		return os.Stdout
 	}
 
