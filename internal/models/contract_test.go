@@ -189,6 +189,34 @@ func TestContractResponse_NextPayment(t *testing.T) {
 	}
 }
 
+func TestContractResponse_PaymentsInReview(t *testing.T) {
+	document := "receipts/2026/11/voucher.pdf"
+	empty := ""
+	contract := Contract{
+		ID:     7,
+		Status: ContractStatusApproved,
+		Payments: []Payment{
+			{Status: PaymentStatusSubmitted, DocumentPath: &document},
+			{Status: PaymentStatusSubmitted, DocumentPath: &empty},
+			{Status: PaymentStatusPending, DocumentPath: &document},
+			{Status: PaymentStatusSubmitted},
+		},
+	}
+	if got := contract.ToResponse().PaymentsInReview; got != 1 {
+		t.Fatalf("payments_in_review from preloaded payments = %d, want 1", got)
+	}
+
+	batched := Contract{ID: 8, PaymentsInReview: 3}
+	if got := batched.ToResponse().PaymentsInReview; got != 3 {
+		t.Fatalf("payments_in_review from transient field = %d, want 3", got)
+	}
+
+	withoutReceipts := Contract{ID: 9}
+	if got := withoutReceipts.ToResponse().PaymentsInReview; got != 0 {
+		t.Fatalf("payments_in_review without receipts = %d, want 0", got)
+	}
+}
+
 func TestPaymentCollectionLabel(t *testing.T) {
 	description := "Cuota 3 de 12"
 	cases := []struct {

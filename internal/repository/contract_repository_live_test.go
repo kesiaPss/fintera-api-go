@@ -174,6 +174,46 @@ func TestContractRepository_LoadNextPaymentsLive(t *testing.T) {
 	assert.Equal(t, expected.ID, contracts[0].NextPayment.ID)
 }
 
+// TestContractRepository_LoadPaymentsInReviewLive verifies the batched count
+// only includes submitted payments that carry a receipt, and leaves contracts
+// without receipts at zero.
+func TestContractRepository_LoadPaymentsInReviewLive(t *testing.T) {
+	db := setupLiveDB(t)
+	repo := NewContractRepository(db).(*contractRepository)
+
+	contract := seedOverdueContract(t, db, 2)
+	other := seedOverdueContract(t, db, 1)
+
+	doc := "receipts/live-review.pdf"
+	empty := ""
+	payments := []models.Payment{
+		{
+			ContractID: contract.ID, Amount: 100, DueDate: time.Now(),
+			Status: models.PaymentStatusSubmitted, PaymentType: models.PaymentTypeInstallment,
+			DocumentPath: &doc,
+		},
+		{
+			ContractID: contract.ID, Amount: 200, DueDate: time.Now(),
+			Status: models.PaymentStatusSubmitted, PaymentType: models.PaymentTypeInstallment,
+			DocumentPath: &empty,
+		},
+		{
+			ContractID: contract.ID, Amount: 300, DueDate: time.Now(),
+			Status: models.PaymentStatusPending, PaymentType: models.PaymentTypeInstallment,
+			DocumentPath: &doc,
+		},
+	}
+	for i := range payments {
+		require.NoError(t, db.Create(&payments[i]).Error)
+	}
+
+	contracts := []models.Contract{{ID: contract.ID}, {ID: other.ID}}
+	require.NoError(t, repo.loadPaymentsInReview(context.Background(), contracts))
+
+	assert.Equal(t, 1, contracts[0].PaymentsInReview)
+	assert.Zero(t, contracts[1].PaymentsInReview, "contracts without receipts stay at zero")
+}
+
 // TestPaymentRepository_ListScopeFiltersLive verifies the report scoping
 // filters push down to SQL: only rows in the requested project/seller scope
 // reach Go.

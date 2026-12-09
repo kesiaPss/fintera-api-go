@@ -41,6 +41,7 @@ type Contract struct {
 	RejectionReason           *string    `gorm:"type:text" json:"rejection_reason"`
 	TotalPaid                 float64    `gorm:"-" json:"total_paid"`             // Transient field for list view
 	NextPayment               *Payment   `gorm:"-" json:"next_payment,omitempty"` // Transient, filled by list batching
+	PaymentsInReview          int        `gorm:"-" json:"-"`                      // Transient, filled by list batching
 	DocumentPaths             *string    `gorm:"type:text" json:"document_paths"` // JSON string of document paths
 	ClosedAt                  *time.Time `json:"closed_at"`
 	ReservationReminderSentAt *time.Time `gorm:"column:reservation_reminder_sent_at" json:"-"`
@@ -260,6 +261,7 @@ type ContractResponse struct {
 	CancellationNotes      *string                       `json:"cancellation_notes"`
 	TotalInterestCollected float64                       `json:"total_interest_collected"`
 	TotalPaid              float64                       `json:"total_paid"`
+	PaymentsInReview       int                           `json:"payments_in_review"`
 	CommissionAmount       float64                       `json:"commission_amount"`
 	CommissionPaidAt       *time.Time                    `json:"commission_paid_at"`
 	CommissionPaidBy       *uint                         `json:"commission_paid_by"`
@@ -432,6 +434,20 @@ func (c *Contract) ToResponse() ContractResponse {
 		if payment.PaymentType == PaymentTypeReservation && resp.ReservationPayment == nil {
 			entry := paymentResp
 			resp.ReservationPayment = &entry
+		}
+	}
+
+	// Receipts waiting for review. Detail responses preload every payment, so
+	// count them directly; list responses leave Payments empty and receive the
+	// batched count from the repository.
+	resp.PaymentsInReview = c.PaymentsInReview
+	if len(c.Payments) > 0 {
+		resp.PaymentsInReview = 0
+		for _, payment := range c.Payments {
+			if payment.Status == PaymentStatusSubmitted &&
+				payment.DocumentPath != nil && *payment.DocumentPath != "" {
+				resp.PaymentsInReview++
+			}
 		}
 	}
 
