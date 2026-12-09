@@ -9,18 +9,22 @@ import (
 	"github.com/sjperalta/fintera-api/pkg/logger"
 )
 
+const (
+	baseCreditScore = 500
+	minCreditScore  = 300
+	maxCreditScore  = 850
+)
+
 // CreditScoreService handles credit score calculations
 type CreditScoreService struct {
 	userRepo     repository.UserRepository
 	contractRepo repository.ContractRepository
-	paymentRepo  repository.PaymentRepository
 }
 
-func NewCreditScoreService(userRepo repository.UserRepository, contractRepo repository.ContractRepository, paymentRepo repository.PaymentRepository) *CreditScoreService {
+func NewCreditScoreService(userRepo repository.UserRepository, contractRepo repository.ContractRepository) *CreditScoreService {
 	return &CreditScoreService{
 		userRepo:     userRepo,
 		contractRepo: contractRepo,
-		paymentRepo:  paymentRepo,
 	}
 }
 
@@ -39,7 +43,10 @@ func (s *CreditScoreService) UpdateScore(ctx context.Context, userID uint) error
 	return nil
 }
 
-// UpdateAllScores updates credit scores for all users
+// UpdateAllScores updates credit scores for all users. Users are paged in
+// batches of 100 and each page's contracts (with their payments preloaded) are
+// read in one query, so the read cost grows with pages instead of users. Score
+// writes stay per user; a failed write is logged and does not abort the run.
 func (s *CreditScoreService) UpdateAllScores(ctx context.Context) error {
 	logger.Info("[CreditScoreService] Updating all user credit scores...")
 
@@ -63,8 +70,25 @@ func (s *CreditScoreService) UpdateAllScores(ctx context.Context) error {
 			break
 		}
 
+		userIDs := make([]uint, len(users))
+		for i := range users {
+			userIDs[i] = users[i].ID
+		}
+
+		// One read for the whole page: contracts plus their payments.
+		contracts, err := s.contractRepo.FindByUserIDs(ctx, userIDs)
+		if err != nil {
+			return fmt.Errorf("failed to fetch contracts for users page %d: %w", page, err)
+		}
+		contractsByUser := make(map[uint][]models.Contract, len(users))
+		for i := range contracts {
+			userID := contracts[i].ApplicantUserID
+			contractsByUser[userID] = append(contractsByUser[userID], contracts[i])
+		}
+
 		for _, user := range users {
-			if err := s.UpdateScore(ctx, user.ID); err != nil {
+			score := scoreFromContracts(contractsByUser[user.ID])
+			if err := s.userRepo.UpdateCreditScore(ctx, user.ID, score); err != nil {
 				logger.Error(fmt.Sprintf("[CreditScoreService] Error updating score for user %d: %v", user.ID, err))
 				continue
 			}
@@ -85,60 +109,60 @@ func (s *CreditScoreService) UpdateAllScores(ctx context.Context) error {
 
 // calculateCreditScore calculates credit score based on payment history
 func (s *CreditScoreService) calculateCreditScore(ctx context.Context, userID uint) int {
-	baseScore := 500 // Starting score
-
-	// Get user's contracts
+	// Get user's contracts (with their payments preloaded)
 	contracts, err := s.contractRepo.FindByUser(ctx, userID)
 	if err != nil {
-		return baseScore
+		return baseCreditScore
 	}
 
-	for _, contract := range contracts {
-		// Get payments for this contract
-		payments, err := s.paymentRepo.FindByContract(ctx, contract.ID)
-		if err != nil {
-			continue
-		}
+	return scoreFromContracts(contracts)
+}
 
-		for _, payment := range payments {
+// scoreFromContracts scores the payment history and contract behavior of one
+// applicant. It is pure so the batched and single-user paths agree.
+func scoreFromContracts(contracts []models.Contract) int {
+	score := baseCreditScore
+
+	for _, contract := range contracts {
+		for _, payment := range contract.Payments {
 			if payment.Status == models.PaymentStatusPaid && payment.PaymentDate != nil {
 				// Calculate days late
 				daysLate := int(payment.PaymentDate.Sub(payment.DueDate).Hours() / 24)
 
 				if daysLate <= 0 {
 					// On-time payment: +5 points
-					baseScore += 5
+					score += 5
 				} else if daysLate <= 7 {
 					// 1-7 days late: -2 points
-					baseScore -= 2
+					score -= 2
 				} else if daysLate <= 30 {
 					// 8-30 days late: -5 points
-					baseScore -= 5
+					score -= 5
 				} else {
 					// 30+ days late: -10 points
-					baseScore -= 10
+					score -= 10
 				}
 			}
 		}
 
 		// Penalize cancelled contracts
 		if contract.Status == models.ContractStatusCancelled {
-			baseScore -= 20
+			score -= 20
 		}
 
 		// Bonus for closed contracts (fully paid)
 		if contract.Status == models.ContractStatusClosed {
-			baseScore += 50
+			score += 50
 		}
 	}
 
 	// Ensure score stays within reasonable bounds
-	if baseScore < 300 {
-		baseScore = 300
+	if score < minCreditScore {
+		score = minCreditScore
 	}
-	if baseScore > 850 {
-		baseScore = 850
+	if score > maxCreditScore {
+		score = maxCreditScore
 	}
 
-	return baseScore
+	return score
 }

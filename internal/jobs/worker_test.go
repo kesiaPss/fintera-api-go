@@ -64,7 +64,8 @@ func TestEnqueueAsyncSurvivesPanicAndTracksFailure(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool {
-		return w.GetStats().FailedJobs == 1
+		stats := w.GetStats()
+		return stats.FailedJobs == 1 && stats.CompletedJobs == 0
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
@@ -85,7 +86,8 @@ func TestScheduledJobSurvivesPanic(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool {
-		return w.GetStats().FailedJobs == 1
+		stats := w.GetStats()
+		return stats.FailedJobs == 1 && stats.CompletedJobs == 0
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
@@ -185,4 +187,33 @@ func TestScheduleEveryImmediateJitterAbandonsPendingRunOnShutdown(t *testing.T) 
 	require.NoError(t, w.Shutdown(ctx))
 
 	assert.Zero(t, runs.Load(), "jittered first run must not execute after shutdown")
+}
+
+// TestWorkerStatsSeparateSuccessAndFailure asserts the documented semantics:
+// CompletedJobs counts successes, FailedJobs counts errors/panics.
+func TestWorkerStatsSeparateSuccessAndFailure(t *testing.T) {
+	w := NewWorker(1)
+	defer func() { _ = w.Shutdown(context.Background()) }()
+
+	done := make(chan struct{})
+	w.EnqueueAsync(func(context.Context) error {
+		close(done)
+		return nil
+	})
+	<-done
+	require.Eventually(t, func() bool {
+		stats := w.GetStats()
+		return stats.CompletedJobs == 1 && stats.FailedJobs == 0
+	}, 2*time.Second, 10*time.Millisecond)
+
+	started := make(chan struct{})
+	w.EnqueueAsync(func(context.Context) error {
+		close(started)
+		return errors.New("boom")
+	})
+	<-started
+	require.Eventually(t, func() bool {
+		stats := w.GetStats()
+		return stats.CompletedJobs == 1 && stats.FailedJobs == 1
+	}, 2*time.Second, 10*time.Millisecond)
 }

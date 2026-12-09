@@ -34,7 +34,8 @@ type Worker struct {
 	locker JobLocker
 }
 
-// WorkerStats holds statistics about the worker
+// WorkerStats holds statistics about the worker. CompletedJobs counts
+// successful jobs; FailedJobs counts jobs that returned an error or panicked.
 type WorkerStats struct {
 	ActiveJobs    int   `json:"active_jobs"`
 	CompletedJobs int64 `json:"completed_jobs"`
@@ -136,12 +137,13 @@ func (w *Worker) EnqueueAsync(job Job) {
 		defer func() { <-w.asyncSem }()
 
 		w.trackJobStart()
-		defer w.trackJobEnd()
 
 		if err := w.execute(job); err != nil {
 			logger.Error(fmt.Sprintf("[Worker] Async job error: %v", err))
-			w.trackJobFailure()
+			w.trackJobEnd(false)
+			return
 		}
+		w.trackJobEnd(true)
 	}()
 }
 
@@ -169,11 +171,11 @@ func (w *Worker) process(workerID int) {
 		start := time.Now()
 		if err := w.execute(job); err != nil {
 			logger.Error(fmt.Sprintf("[Worker %d] Job error: %v", workerID, err))
-			w.trackJobFailure()
+			w.trackJobEnd(false)
 		} else {
-			logger.Info(fmt.Sprintf("[Worker %d] Job completed in %v", workerID, time.Since(start)))
+			logger.Debug(fmt.Sprintf("[Worker %d] Job completed in %v", workerID, time.Since(start)))
+			w.trackJobEnd(true)
 		}
-		w.trackJobEnd()
 	}
 }
 
@@ -271,11 +273,11 @@ func (w *Worker) runScheduledJob(name string, job Job) {
 		start := time.Now()
 		if err := w.execute(job); err != nil {
 			logger.Error("Scheduled job failed", "job", name, "durationMs", durationMs(start), "error", err)
-			w.trackJobFailure()
+			w.trackJobEnd(false)
 		} else {
 			logger.Debug("Scheduled job completed", "job", name, "durationMs", durationMs(start))
+			w.trackJobEnd(true)
 		}
-		w.trackJobEnd()
 		return nil
 	})
 	if err != nil {
@@ -298,9 +300,10 @@ func (w *Worker) ScheduleAt(at time.Time, job Job) {
 			w.trackJobStart()
 			if err := w.execute(job); err != nil {
 				logger.Error(fmt.Sprintf("[Scheduler] Scheduled job error: %v", err))
-				w.trackJobFailure()
+				w.trackJobEnd(false)
+			} else {
+				w.trackJobEnd(true)
 			}
-			w.trackJobEnd()
 		}
 	}()
 }
@@ -375,23 +378,15 @@ func (w *Worker) trackJobStart() {
 	w.stats.ActiveJobs++
 }
 
-func (w *Worker) trackJobEnd() {
+// trackJobEnd finishes a job, recording whether it succeeded. CompletedJobs
+// counts successes only; FailedJobs counts errors and panics.
+func (w *Worker) trackJobEnd(success bool) {
 	w.statsMu.Lock()
 	defer w.statsMu.Unlock()
 	w.stats.ActiveJobs--
-	w.stats.CompletedJobs++
-}
-
-func (w *Worker) trackJobFailure() {
-	w.statsMu.Lock()
-	defer w.statsMu.Unlock()
+	if success {
+		w.stats.CompletedJobs++
+		return
+	}
 	w.stats.FailedJobs++
-	// CompletedJobs is incremented in trackJobEnd, which is always called.
-	// So we don't decrement CompletedJobs here, total jobs = completed + (failed included in completed count? No, typically separate or failed is subset).
-	// Let's enable CompletedJobs to be total finished. FailedJobs is a subset or separate counter?
-	// Common pattern: Completed = Success, Failed = Failure.
-	// But here trackJobEnd is always called.
-	// Let's adjust: trackJobEnd increments Completed. If it failed, we also increment Failed.
-	// So CompletedJobs effectively means "Finished Jobs" (success or fail).
-	// If we want Success count, we can derive it: Completed - Failed.
 }

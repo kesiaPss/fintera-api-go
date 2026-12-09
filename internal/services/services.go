@@ -123,7 +123,7 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 		Notification:     notificationSvc,
 		Report:           reportSvc,
 		Audit:            auditSvc, // Assign AuditService
-		CreditScore:      NewCreditScoreService(repos.User, repos.Contract, repos.Payment),
+		CreditScore:      NewCreditScoreService(repos.User, repos.Contract),
 		Email:            emailSvc,
 		Analytics:        analyticsSvc,
 		ReportExport:     reportExportSvc,

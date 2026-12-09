@@ -28,6 +28,11 @@ type ContractRepository interface {
 	LockByID(ctx context.Context, id uint) error
 	FindByLot(ctx context.Context, lotID uint) ([]models.Contract, error)
 	FindByUser(ctx context.Context, userID uint) ([]models.Contract, error)
+	// FindByUserIDs returns the contracts of the given applicants with their
+	// payments preloaded, in one query per association. The credit-score job
+	// uses it to avoid one contract query per user plus one payment query per
+	// contract.
+	FindByUserIDs(ctx context.Context, userIDs []uint) ([]models.Contract, error)
 	// PortfolioContractsByApplicants returns the contract lines of a seller's
 	// clients in one query: approved/signed/closed contracts plus the pending or
 	// submitted reservation that holds a lot.
@@ -201,6 +206,18 @@ func (r *contractRepository) FindByUser(ctx context.Context, userID uint) ([]mod
 		Where("applicant_user_id = ?", userID).
 		Preload("Lot.Project").
 		Preload("Seller").
+		Preload("Payments").
+		Find(&contracts).Error
+	return contracts, err
+}
+
+func (r *contractRepository) FindByUserIDs(ctx context.Context, userIDs []uint) ([]models.Contract, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	var contracts []models.Contract
+	err := r.db.WithContext(ctx).
+		Where("applicant_user_id IN ?", userIDs).
 		Preload("Payments").
 		Find(&contracts).Error
 	return contracts, err

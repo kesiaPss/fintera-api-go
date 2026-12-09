@@ -400,7 +400,9 @@ Worker characteristics (`internal/jobs/worker.go`):
   per batch so memory does not grow with the number of overdue installments.
   Notification dedupe is preserved across batches (one `payment_overdue`
   notification per user per run).
-- Stats are exposed by `GET /api/v1/jobs/status` (admin).
+- Stats are exposed by `GET /api/v1/jobs/status` (admin): `completed_jobs`
+  counts successful runs only and `failed_jobs` counts errors and panics, so
+  the finished total is their sum. Successful async queue runs log at `debug`.
 
 Contract listings attach each contract's next collectable payment with a single
 `DISTINCT ON (contract_id)` query that reads at most one payment row per
@@ -537,8 +539,12 @@ is an external URL return that URL instead of a file stream.
 ## Credit score
 
 `CreditScoreService.UpdateScore` recalculates a user score from payment
-history and contract behavior. `UpdateAllScores` iterates users and is scheduled
-every 8 hours.
+history and contract behavior. `UpdateAllScores` (every 8 hours) pages users in
+batches of 100 and reads each page's contracts with their payments preloaded in
+one query, so the read cost grows with pages instead of users. Scores are
+written per user (`users.credit_score` only); a failed write is logged and the
+run continues. The scoring function itself (`scoreFromContracts`) is pure and
+shared by both paths.
 
 ## Analytics cache
 
