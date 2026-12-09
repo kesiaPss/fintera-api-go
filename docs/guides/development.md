@@ -55,7 +55,9 @@ Useful URLs:
 ## Capturing logs to a file
 
 Dev logs go to stdout, so a busy terminal truncates and scrolls away the lines
-you need. `LOG_FILE` writes a second copy of every structured record:
+you need. In local runs, `LOG_FILE` writes a second copy of every structured
+record (it is ignored when `ENVIRONMENT=production`, where records only go to
+stdout for the platform collector):
 
 ```bash
 LOG_FILE=trace.log make dev    # or make run, or go run ./cmd/api
@@ -78,7 +80,7 @@ Source: `internal/config/config.go`.
 | `ENVIRONMENT` | `development` | `production` enables Gin release mode and JSON logs |
 | `LOG_FORMAT` | JSON | `text` switches to human-readable logs (local use) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Routine SQL and per-run job completions log at `debug`; set `debug` to see them |
-| `LOG_FILE` | unset | Path that receives a copy of every record in addition to stdout, e.g. `LOG_FILE=trace.log make dev`. Created if missing, appended across restarts; an unusable path warns on stderr and keeps stdout logging |
+| `LOG_FILE` | unset | Local runs only: path that receives a copy of every record in addition to stdout, e.g. `LOG_FILE=trace.log make dev`. Ignored when `ENVIRONMENT=production` (a single warning is logged). Created if missing, appended across restarts; an unusable path warns on stderr and keeps stdout logging |
 | `DATABASE_URL` | — | **Required** PostgreSQL URL |
 | `JWT_SECRET` | dev fallback | Required in production |
 | `JWT_EXPIRATION_HOURS` | `24` | JWT lifetime |
