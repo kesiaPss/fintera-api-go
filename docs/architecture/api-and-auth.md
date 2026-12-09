@@ -144,6 +144,15 @@ and answer `400` with a stable `code` plus the offending limit:
 `0 < down_payment_min_percent < down_payment_max_percent ≤ 100`,
 `0 < reservation_min_percent ≤ 100` and `1 ≤ payment_term_min ≤ payment_term_max`.
 
+### Contract payload
+
+`GET /api/v1/contracts` and the contract detail endpoints expose
+`payments_in_review`: the number of the contract's payments with status
+`submitted` and an uploaded receipt (`document_path` non-empty). It is `0` when
+none are waiting. The field stays accurate while a receipt is under review,
+even after `next_payment` advances to the following installment. The list
+endpoint fills it with one batched query, so it does not add N+1 reads.
+
 ### Financing plan preview
 
 `GET /api/v1/public/financing/preview` (no auth, inside the 60 req/min public

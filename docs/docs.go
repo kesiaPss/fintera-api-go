@@ -9274,6 +9274,9 @@ const docTemplate = `{
                 "payment_term": {
                     "type": "integer"
                 },
+                "payments_in_review": {
+                    "type": "integer"
+                },
                 "project_address": {
                     "type": "string"
                 },

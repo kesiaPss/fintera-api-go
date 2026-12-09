@@ -144,6 +144,40 @@ func TestContractRepository_LoadNextPayments_QueryError(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestContractRepository_LoadPaymentsInReview(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db).(*contractRepository)
+
+	contracts := []models.Contract{{ID: 7}, {ID: 8}, {ID: 9}}
+
+	mock.ExpectQuery(`SELECT contract_id, COUNT\(\*\) AS count FROM "payments" WHERE contract_id IN \(\$1,\$2,\$3\) AND status = \$4 AND \(document_path IS NOT NULL AND document_path <> ''\) GROUP BY "contract_id"`).
+		WithArgs(uint(7), uint(8), uint(9), models.PaymentStatusSubmitted).
+		WillReturnRows(sqlmock.NewRows([]string{"contract_id", "count"}).
+			AddRow(7, 2).
+			AddRow(8, 1))
+
+	err := repo.loadPaymentsInReview(context.Background(), contracts)
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, contracts[0].PaymentsInReview)
+	assert.Equal(t, 1, contracts[1].PaymentsInReview)
+	assert.Zero(t, contracts[2].PaymentsInReview, "contracts without receipts stay at zero")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_LoadPaymentsInReview_QueryError(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db).(*contractRepository)
+
+	mock.ExpectQuery(`SELECT contract_id, COUNT\(\*\) AS count FROM "payments"`).
+		WillReturnError(assert.AnError)
+
+	err := repo.loadPaymentsInReview(context.Background(), []models.Contract{{ID: 7}})
+
+	require.ErrorIs(t, err, assert.AnError)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestPaymentRepository_FindOverdue(t *testing.T) {
 	db, mock := setupMockDB(t)
 	repo := NewPaymentRepository(db)

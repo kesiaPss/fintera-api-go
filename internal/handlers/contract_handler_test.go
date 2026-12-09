@@ -457,11 +457,16 @@ func decodeContractResponse(t *testing.T, recorder *httptest.ResponseRecorder) s
 }
 
 func TestContractHandler_ShowByGUID(t *testing.T) {
+	receipt := "receipts/detail.pdf"
 	contract := &models.Contract{
 		ID:              7,
 		GUID:            "contract-guid",
 		Status:          models.ContractStatusApproved,
 		ApplicantUserID: 5,
+		Payments: []models.Payment{{
+			Status:       models.PaymentStatusSubmitted,
+			DocumentPath: &receipt,
+		}},
 	}
 	params := gin.Params{{Key: "guid", Value: "contract-guid"}}
 
@@ -493,6 +498,7 @@ func TestContractHandler_ShowByGUID(t *testing.T) {
 			if tc.wantStatus == http.StatusOK {
 				payload := decodeContractResponse(t, w)
 				assert.Equal(t, contract.GUID, payload.Contract.GUID)
+				assert.Equal(t, 1, payload.Contract.PaymentsInReview)
 			}
 		})
 	}
@@ -965,10 +971,11 @@ func TestContractHandler_IndexStatsLedger(t *testing.T) {
 	t.Run("index", func(t *testing.T) {
 		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
 		contractRepo.list = []models.Contract{{
-			ID:     7,
-			GUID:   "contract-guid",
-			Status: models.ContractStatusApproved,
-			Amount: floatPtrForTest(10000),
+			ID:               7,
+			GUID:             "contract-guid",
+			Status:           models.ContractStatusApproved,
+			Amount:           floatPtrForTest(10000),
+			PaymentsInReview: 2,
 			NextPayment: &models.Payment{
 				ID:          33,
 				ContractID:  7,
@@ -1002,6 +1009,7 @@ func TestContractHandler_IndexStatsLedger(t *testing.T) {
 		assert.Equal(t, 1, payload.Pagination.Page)
 		assert.Equal(t, 20, payload.Pagination.PerPage)
 		assert.Equal(t, "Cuota 2", payload.Contracts[0].NextPaymentLabel)
+		assert.Equal(t, 2, payload.Contracts[0].PaymentsInReview)
 		if assert.NotNil(t, payload.Contracts[0].NextPayment) {
 			assert.Equal(t, uint(33), payload.Contracts[0].NextPayment.ID)
 			assert.Equal(t, "Cuota 2", payload.Contracts[0].NextPayment.Label)

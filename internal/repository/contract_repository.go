@@ -500,6 +500,9 @@ func (r *contractRepository) List(ctx context.Context, query *ContractQuery) ([]
 		if err := r.loadNextPayments(ctx, contracts); err != nil {
 			return nil, 0, err
 		}
+		if err := r.loadPaymentsInReview(ctx, contracts); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	return contracts, total, err
@@ -611,6 +614,47 @@ func (r *contractRepository) loadNextPayments(ctx context.Context, contracts []m
 		}
 		payment := payments[i]
 		contracts[index].NextPayment = &payment
+	}
+	return nil
+}
+
+// loadPaymentsInReview fills Contract.PaymentsInReview for each contract using
+// one batched query grouped by contract id. A payment is in review when it is
+// submitted and carries an uploaded receipt.
+func (r *contractRepository) loadPaymentsInReview(ctx context.Context, contracts []models.Contract) error {
+	if len(contracts) == 0 {
+		return nil
+	}
+
+	ids := make([]uint, 0, len(contracts))
+	indexByID := make(map[uint]int, len(contracts))
+	for i := range contracts {
+		ids = append(ids, contracts[i].ID)
+		indexByID[contracts[i].ID] = i
+	}
+
+	var results []struct {
+		ContractID uint
+		Count      int
+	}
+	err := r.db.WithContext(ctx).
+		Model(&models.Payment{}).
+		Select("contract_id, COUNT(*) AS count").
+		Where("contract_id IN ?", ids).
+		Where("status = ?", models.PaymentStatusSubmitted).
+		Where("document_path IS NOT NULL AND document_path <> ''").
+		Group("contract_id").
+		Scan(&results).Error
+	if err != nil {
+		return err
+	}
+
+	for i := range results {
+		index, ok := indexByID[results[i].ContractID]
+		if !ok {
+			continue
+		}
+		contracts[index].PaymentsInReview = results[i].Count
 	}
 	return nil
 }
