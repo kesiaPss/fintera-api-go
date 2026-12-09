@@ -5361,10 +5361,11 @@ paths:
         in: query
         name: financing_type
         type: string
-      - description: Project whose direct markup is applied (direct plans only)
+      - description: Project numeric id or GUID whose direct markup is applied (direct
+          plans only)
         in: query
         name: project_id
-        type: integer
+        type: string
       - description: Registry bank whose reference percentage fixes the prima (bank
           plans only)
         in: query

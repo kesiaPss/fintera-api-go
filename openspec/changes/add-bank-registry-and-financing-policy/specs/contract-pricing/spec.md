@@ -189,6 +189,18 @@ without a `bank_id` SHALL keep the current global-window behavior.
 - **WHEN** the financing preview is requested with a `bank_id` and a bank price
 - **THEN** the preview reports the bank-fixed prima and its plan
 
+#### Scenario: Preview accepts the project id or GUID
+
+- **WHEN** the direct preview is requested with `project_id` set to either the
+  numeric project id or the project GUID
+- **THEN** the preview resolves the project and applies its markup
+
+#### Scenario: Invalid project reference
+
+- **WHEN** the direct preview is requested with a `project_id` that is neither an
+  existing numeric id nor an existing GUID
+- **THEN** the request is rejected with `400`
+
 #### Scenario: Legacy bank contract keeps the window
 
 - **GIVEN** an existing bank contract with no bank id

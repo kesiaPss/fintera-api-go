@@ -24,6 +24,10 @@ func (s *ProjectService) FindByID(ctx context.Context, id uint) (*models.Project
 	return s.repo.FindByID(ctx, id)
 }
 
+func (s *ProjectService) FindByGUID(ctx context.Context, guid string) (*models.Project, error) {
+	return s.repo.FindByGUID(ctx, guid)
+}
+
 // SetProjectPublished changes only the project's visibility. The active flag is
 // intentionally left untouched so admins can publish and deactivate
 // independently.

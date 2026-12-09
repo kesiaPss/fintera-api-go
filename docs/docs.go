@@ -5614,8 +5614,8 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Project whose direct markup is applied (direct plans only)",
+                        "type": "string",
+                        "description": "Project numeric id or GUID whose direct markup is applied (direct plans only)",
                         "name": "project_id",
                         "in": "query"
                     },

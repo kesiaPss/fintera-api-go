@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -126,6 +127,16 @@ func (s previewProjectStub) FindByID(ctx context.Context, id uint) (*models.Proj
 	return s.project, s.err
 }
 
+func (s previewProjectStub) FindByGUID(ctx context.Context, guid string) (*models.Project, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.project == nil || s.project.GUID != guid {
+		return nil, errors.New("project not found")
+	}
+	return s.project, nil
+}
+
 type previewBankStub struct {
 	bank *models.Bank
 	err  error
@@ -179,6 +190,64 @@ func TestFinancingPreviewAppliesTheProjectMarkup(t *testing.T) {
 	}
 	if body.Summary.Monthly <= 0 {
 		t.Errorf("monthly = %v", body.Summary.Monthly)
+	}
+}
+
+func TestFinancingPreviewAppliesTheProjectMarkupByGUID(t *testing.T) {
+	previous := models.SettingsPolicySnapshot()
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+	previewTestPolicy()
+
+	r := financingPreviewTestRouterWith(previewProjectStub{
+		project: &models.Project{ID: 1, GUID: "project-guid-1", DirectFinancingMarkupPercent: 10},
+	}, previewBankStub{})
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/public/financing/preview?price=1234000&project_id=project-guid-1&reserve=200000&down_payment=400000&payment_term=12", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var body struct {
+		Summary struct {
+			ListPrice float64 `json:"list_price"`
+			Price     float64
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+	if body.Summary.ListPrice != 1234000 {
+		t.Errorf("list_price = %v, want 1234000", body.Summary.ListPrice)
+	}
+	if body.Summary.Price != 1357000 {
+		t.Errorf("price = %v, want 1357000 (list price plus 10%% rounded to 1,000)", body.Summary.Price)
+	}
+}
+
+func TestFinancingPreviewUnknownProjectGUIDReturns400(t *testing.T) {
+	previous := models.SettingsPolicySnapshot()
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+	previewTestPolicy()
+
+	r := financingPreviewTestRouterWith(previewProjectStub{}, previewBankStub{})
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/public/financing/preview?price=1234000&project_id=missing-guid&reserve=200000&down_payment=400000&payment_term=12", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var body map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+	if body["error"] != "proyecto no encontrado" {
+		t.Errorf("error = %v, want proyecto no encontrado", body["error"])
 	}
 }
 

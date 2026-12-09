@@ -16,6 +16,7 @@ import (
 // previewProjectLookup resolves the project whose direct markup applies.
 type previewProjectLookup interface {
 	FindByID(ctx context.Context, id uint) (*models.Project, error)
+	FindByGUID(ctx context.Context, guid string) (*models.Project, error)
 }
 
 // previewBankLookup resolves the active registry bank of a bank plan.
@@ -84,18 +85,11 @@ func (h *FinancingPreviewHandler) previewContract(c *gin.Context) (*models.Contr
 
 	amount := listPrice
 	if financingType == models.FinancingTypeDirect {
-		projectID, err := parsePreviewID(c, "project_id")
+		project, err := h.resolvePreviewProject(c)
 		if err != nil {
 			return nil, err
 		}
-		if projectID != 0 {
-			if h.projects == nil {
-				return nil, errors.New("project_id no está disponible")
-			}
-			project, err := h.projects.FindByID(c.Request.Context(), projectID)
-			if err != nil {
-				return nil, errors.New("proyecto no encontrado")
-			}
+		if project != nil {
 			amount = services.ApplyDirectMarkup(listPrice, project.DirectFinancingMarkupPercent)
 		}
 	}
@@ -136,6 +130,28 @@ func (h *FinancingPreviewHandler) previewContract(c *gin.Context) (*models.Contr
 		return nil, errors.New("max_payment_date es obligatorio para bancario o contado")
 	}
 	return contract, nil
+}
+
+// resolvePreviewProject resolves the optional project_id, which may be either
+// the numeric project id or the project GUID used by the public payload.
+func (h *FinancingPreviewHandler) resolvePreviewProject(c *gin.Context) (*models.Project, error) {
+	raw := strings.TrimSpace(c.Query("project_id"))
+	if raw == "" {
+		return nil, nil
+	}
+	if h.projects == nil {
+		return nil, errors.New("project_id no está disponible")
+	}
+	if id, err := strconv.ParseUint(raw, 10, 32); err == nil {
+		if project, findErr := h.projects.FindByID(c.Request.Context(), uint(id)); findErr == nil {
+			return project, nil
+		}
+	}
+	project, err := h.projects.FindByGUID(c.Request.Context(), raw)
+	if err != nil {
+		return nil, errors.New("proyecto no encontrado")
+	}
+	return project, nil
 }
 
 // parsePreviewID reads a positive integer query parameter (0 when absent).
@@ -187,7 +203,7 @@ func previewDate(c *gin.Context) *time.Time {
 // @Param down_payment query number false "Total down payment, reservation included (bank_id overrides it)"
 // @Param payment_term query int true "Number of monthly installments"
 // @Param financing_type query string false "direct (default), bank or cash"
-// @Param project_id query int false "Project whose direct markup is applied (direct plans only)"
+// @Param project_id query string false "Project numeric id or GUID whose direct markup is applied (direct plans only)"
 // @Param bank_id query int false "Registry bank whose reference percentage fixes the prima (bank plans only)"
 // @Param max_payment_date query string false "Balance due date for bank/cash plans (YYYY-MM-DD)"
 // @Success 200 {object} financingPreviewResponse

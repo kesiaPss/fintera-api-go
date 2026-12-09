@@ -18,6 +18,7 @@
 - [x] 3.2 Parse and validate `bank_id` in contract create/update (`parseBankCreditDetails`/`Create`), require an active bank for `financing_type=bank`, and derive `bank_name`; verify handler/service tests for unknown, inactive, missing and legacy cases.
 - [x] 3.3 Apply the fixed bank prima in `Create` and `applyApproveConditions`/`AdjustConditions`, add `DOWN_PAYMENT_PERCENT_FIXED_BY_BANK`, and keep the global window for contracts without `bank_id`; verify `contract_pricing_test.go` scenarios.
 - [x] 3.4 Add `project_id`/`bank_id` to the preview handler, derive the bank prima and add `summary.list_price`; verify `financing_preview_test.go` and handler tests.
+- [x] 3.5 Accept either the numeric project id or the project GUID in the preview `project_id` (the landing sends the GUID), update the Swagger annotation and docs, and add handler tests for the GUID and invalid cases; verify `go test ./...` and `make swagger`.
 
 ## 4. Direct markup and rounding
 
