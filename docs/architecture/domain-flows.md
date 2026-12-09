@@ -386,8 +386,14 @@ Worker characteristics (`internal/jobs/worker.go`):
   on error) and automatically when the connection drops, so a crashed replica
   never strands a job. The startup backfill run uses the same mechanism under
   the name `startup_backfill`.
-- `EnqueueAsync` is fire-and-forget with a bounded semaphore (2× workers, min
-  10).
+- `EnqueueAsync` posts to a bounded queue (`ASYNC_QUEUE_SIZE`, default 200)
+  drained by the async workers (2× `WORKER_COUNT`, min 10). When the queue is
+  full the job is dropped with a warning instead of blocking the caller or
+  spawning a goroutine per job.
+- Every job runs under `JOB_TIMEOUT` (default 15m); a job still running at the
+  deadline is cancelled through its context and counted as failed. A job that
+  ignores cancellation is not killed, but it is reported as timed out when it
+  returns.
 - Every job path (queued, async, scheduled, one-off) runs through `execute`,
   which converts panics into errors, reports them to Rollbar, and keeps the
   worker alive.

@@ -86,6 +86,8 @@ Source: `internal/config/config.go`.
 | `IDENTITY_DOCUMENTS_REQUIRED` | `false` | When `true`, a contract cannot be created unless its applicant has a DNI and an RTN on file. Keep it `false` until both frontends send the new fields |
 | `MAX_JSON_BODY_BYTES` | `2097152` | Max JSON request body in bytes (multipart uploads exempt) |
 | `WORKER_COUNT` | `5` | Background worker consumers |
+| `JOB_TIMEOUT` | `15m` | Deadline for each background job; a job still running at the deadline is cancelled via its context and counted as failed |
+| `ASYNC_QUEUE_SIZE` | `200` | Pending fire-and-forget jobs; when full, new jobs are dropped with a log warning instead of spawning goroutines |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs/addresses in front of the API. For a request from one of them the rate limiter prefers `X-Real-IP` (then `X-Forwarded-For`) as the client identity; unset means forwarding headers are ignored and the TCP peer is the key. Railway: use `0.0.0.0/0,::/0` when the service is only reachable through its public edge |
 | `ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
 | `APP_URL` | `https://fintera.securexapp.com` | Used in internal/admin email links |
