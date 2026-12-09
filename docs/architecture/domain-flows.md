@@ -79,6 +79,12 @@ and commission use the negotiated values. An empty body keeps the direct path.
 
 ### Cancel (`ContractService.Cancel`)
 
+Runs in one transaction with the contract row locked (`FOR UPDATE`) before the
+FSM check, so a concurrent payment approval either waits for the cancellation
+or is rejected against the cancelled state, and any failure rolls the whole
+cancellation back. `ReleaseUnpaidReservations` uses the same path per
+reservation and keeps going after an individual failure.
+
 - FSM `cancel` (allowed from `pending`, `submitted`, `rejected`, `approved`,
   `signed`), store note, set `active = false`.
 - Mark `pending`/`submitted` payments `cancelled` (rows preserved and excluded
@@ -165,14 +171,23 @@ callers cannot widen their own scope: the parameter is ignored for them.
 
 ### Close (`ContractService.Close`)
 
+- Runs in one transaction with the contract row locked
+  (`FindByIDWithDetailsForUpdate`) before the balance check and the FSM
+  transition, so a cancellation that committed first is observed and the close
+  is rejected instead of overwriting it.
 - Recalculate ledger balance; requires `balance >= 0`.
 - FSM `close`, set `closed_at`.
+- Persist only the columns the transition owns (`UpdateClose`: `status`,
+  `closed_at`, `active`), never a whole-row save.
 - Set lot to `fully_paid`.
-- Enqueue completion notification.
+- Enqueue completion notification (after commit).
 - Audit log.
 
 Contracts are also auto-closed by `PaymentService.updateContractBalance` when
-the balance reaches `>= 0` and status is `approved`.
+the balance reaches `>= 0` and status is `approved`. That refresh writes only
+the `balance` column (`ContractRepository.UpdateBalance`), so a concurrent
+change to another column (status, notes, commission fields) is never reverted
+by a stale full-row save; the status is read only for the auto-close decision.
 
 ### Seller commission credit netting
 
@@ -282,23 +297,31 @@ the previous rejection reason.
 
 ### Approve (`PaymentService.Approve`)
 
-1. Validate state (`MayApprove`) and default `paid_amount` to
+1. Fast-path read: validate state (`MayApprove`) and default `paid_amount` to
    `amount + interest_amount`.
-2. Set status `paid`, `paid_amount`, `payment_date`, `approved_at`,
+2. Inside one transaction, lock the contract row (`FOR UPDATE`) and then the
+   payment row, and re-validate `MayApprove` under the lock. Concurrent
+   approvals of the same payment therefore serialize: exactly one applies the
+   ledger credit and the loser receives `ErrInvalidState`. The same locked
+   transaction wraps `Reject` and `UndoPayment` (undo's reversal entry included).
+3. Set status `paid`, `paid_amount`, `payment_date`, `approved_at`,
    `approved_by_user_id`.
-3. Compute overpayment (`paid_amount - amount - interest_amount`).
-4. Apply overpayment to pending/submitted payments from last to first,
+4. Compute overpayment (`paid_amount - amount - interest_amount`).
+5. Apply overpayment to pending/submitted payments from last to first,
    deleting fully covered installments and reducing a partial one. Future
    interest is not prepaid.
-5. Create a positive `payment` ledger entry for the regular amount.
-6. Create a positive `prepayment` ledger entry for any capital portion.
-7. Async: set lot to `financed` when this is a reservation payment, refresh
-   contract balance (and auto-close if paid off).
-8. Async: notification + approval email.
-9. Audit log.
+6. Create a positive `payment` ledger entry for the regular amount.
+7. Create a positive `prepayment` ledger entry for any capital portion.
+8. After commit (async): set lot to `financed` when this is a reservation
+   payment, refresh contract balance (and auto-close if paid off).
+9. After commit (async): notification + approval email.
+10. Audit log.
 
-`PaymentService.ApprovePaymentWithLedger` is a simpler variant used internally;
-it creates one positive `payment` entry and enqueues a notification.
+Guard: a payment whose contract is `cancelled` or `closed` is rejected with
+`ErrContractNotPayable`, both on the fast-path read and again under the
+contract lock. Receipt uploads are refused for cancelled payments and
+cancelled/closed contracts, so a voucher uploaded while a cancellation settles
+cannot flip the payment back to `submitted` and resurrect it.
 
 ### Reject
 
@@ -325,6 +348,14 @@ FSM `pending → readjustment`, used to mark a payment that needs re-terming.
   `FindOrCreateByPaymentAndType`, so the entry always reflects the current
   accumulated interest instead of accumulating duplicates.
 - Updates `payments.interest_amount` for display.
+- Each keyset batch is applied in one transaction: the touched contracts are
+  locked (sorted by id, same contract-before-payment order as the approval
+  flows), the scanned payments are re-locked and re-checked as still pending
+  (`LockPendingIDs`), and the ledger upsert plus the payment interest update
+  commit together. A payment approved between the scan and the batch write is
+  skipped, and a failure rolls both writes back.
+- After each committed batch, `contracts.balance` is refreshed to the ledger
+  sum for every contract that received interest.
 - Notifies admins with a summary when any interest was calculated.
 
 ## Background jobs
@@ -347,6 +378,14 @@ cadence is unchanged.
 Worker characteristics (`internal/jobs/worker.go`):
 
 - Buffered queue of 100 jobs, `WORKER_COUNT` consumers.
+- Every scheduled tick takes a PostgreSQL session advisory lock keyed by the
+  job name (`AdvisoryLocker`, `hashtextextended('fintera:job:'+name)`) on a
+  pinned connection, so with multiple replicas only one runs the job per tick;
+  the replica without the lock logs "Scheduled job skipped: another instance
+  holds the lock" and moves on. The lock releases when the job returns (even
+  on error) and automatically when the connection drops, so a crashed replica
+  never strands a job. The startup backfill run uses the same mechanism under
+  the name `startup_backfill`.
 - `EnqueueAsync` is fire-and-forget with a bounded semaphore (2× workers, min
   10).
 - Every job path (queued, async, scheduled, one-off) runs through `execute`,

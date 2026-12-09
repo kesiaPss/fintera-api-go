@@ -11,6 +11,7 @@ import (
 	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestContractRepository_FindActiveByLot(t *testing.T) {
@@ -852,4 +853,48 @@ func TestContractRepository_GetStatsFiltersByFinancingType(t *testing.T) {
 	assert.Equal(t, float64(300), stats.Overdue)
 	assert.Equal(t, int64(1), stats.ReservationsWithoutContract)
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestContractRepository_UpdateBalanceTouchesOnlyBalance guards the lost-update
+// fix: the balance refresh must write only the balance column (plus the
+// auto-managed updated_at), never the whole row.
+func TestContractRepository_UpdateBalanceTouchesOnlyBalance(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	mock.ExpectExec(`UPDATE "contracts" SET "balance"=\$1,"updated_at"=\$2 WHERE id = \$3`).
+		WithArgs(-1250.5, sqlmock.AnyArg(), uint(9)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	require.NoError(t, repo.UpdateBalance(context.Background(), 9, -1250.5))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_UpdateBalanceMissingContract(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	mock.ExpectExec(`UPDATE "contracts" SET "balance"=\$1,"updated_at"=\$2 WHERE id = \$3`).
+		WithArgs(10.0, sqlmock.AnyArg(), uint(404)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	err := repo.UpdateBalance(context.Background(), 404, 10.0)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestContractRepository_UpdateCloseTouchesOnlyCloseColumns guards the same
+// lost-update fix for the close transition: only status, closed_at, active
+// (plus the auto-managed updated_at) may be written.
+func TestContractRepository_UpdateCloseTouchesOnlyCloseColumns(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	closedAt := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	mock.ExpectExec(`UPDATE "contracts" SET "active"=\$1,"closed_at"=\$2,"status"=\$3,"updated_at"=\$4 WHERE id = \$5`).
+		WithArgs(false, closedAt, models.ContractStatusClosed, sqlmock.AnyArg(), uint(9)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	require.NoError(t, repo.UpdateClose(context.Background(), 9, closedAt))
+	require.NoError(t, mock.ExpectationsWereMet())
 }

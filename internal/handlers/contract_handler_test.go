@@ -67,6 +67,18 @@ func (s *contractRepoStub) FindByIDWithDetailsForUpdate(ctx context.Context, id 
 	return s.FindByIDWithDetails(ctx, id)
 }
 
+func (s *contractRepoStub) LockByID(context.Context, uint) error {
+	return s.err
+}
+
+func (s *contractRepoStub) UpdateBalance(context.Context, uint, float64) error {
+	return s.err
+}
+
+func (s *contractRepoStub) UpdateClose(context.Context, uint, time.Time) error {
+	return s.err
+}
+
 func (s *contractRepoStub) FindByGUIDWithDetails(context.Context, string) (*models.Contract, error) {
 	return s.byGUID, s.err
 }
@@ -180,6 +192,14 @@ type paymentRepoStub struct {
 
 func (s *paymentRepoStub) FindByID(context.Context, uint) (*models.Payment, error) {
 	return nil, s.err
+}
+
+func (s *paymentRepoStub) FindByIDForUpdate(ctx context.Context, id uint) (*models.Payment, error) {
+	return s.FindByID(ctx, id)
+}
+
+func (s *paymentRepoStub) LockPendingIDs(_ context.Context, ids []uint) ([]uint, error) {
+	return ids, nil
 }
 
 func (s *paymentRepoStub) FindByContract(context.Context, uint) ([]models.Payment, error) {

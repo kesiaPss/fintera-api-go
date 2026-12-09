@@ -53,6 +53,21 @@ Order follows the Migration Plan in design.md: Increment A (jobs) → B
 
 - [x] 3.9 Update `docs/architecture/domain-flows.md` (report data flow: scoped/batched/streamed) and re-run the full gate: `gofmt`, `go build ./...`, `go test ./...` (plus the live-`DATABASE_URL` suite locally), `make lint`, `make security`.
 
-## 4. Integration verification (spans all increments)
+## 4. Increment D — Job, query-shape and HTTP timeout hardening
 
-- [ ] 4.1 Deploy incrementally to Railway and verify on the platform: memory graph shows no >2× baseline spikes during a multi-photo gallery upload, an all-history commissions export, and a wide-range income-flow export; a redeploy shows staggered job starts in the logs and no exit-137 restarts; keep `GOMEMLIMIT=800MiB` (platform variable, outside repo) and watch GC/CPU for thrashing.
+Folded in from the performance review. Concurrency fixes for payments, cancel,
+interest atomicity, job locking and rate limits live in
+`harden-payment-concurrency`; this increment owns the query and timeout shape.
+
+- [ ] 4.1 Batch `CreditScoreService.UpdateAllScores` (`internal/services/credit_score_service.go`): replace the per-user `calculateCreditScore` path (which loads each user's contracts and payments) with a batched read keyed by user IDs for each page of 100 users, or one aggregate query; keep the existing per-user error logging. Add a test asserting the repository call count grows with pages, not users, and that scores match the per-user result for a fixture.
+- [ ] 4.2 Add a per-job timeout in `internal/jobs/worker.go`: `context.WithTimeout` around each scheduled and async job with a configurable default (`JOB_TIMEOUT`, default 15m). A job that exceeds the timeout is logged with its name and counted as failed. Add a test with a job that blocks on its context.
+- [ ] 4.3 Bound the `EnqueueAsync` backlog: replace the unbounded goroutine-per-job wait on `asyncSem` with a bounded queue (size from configuration); when full, log a Warn with the job name and drop the job rather than spawning another goroutine. Add a test asserting goroutine count stays bounded under a burst of 10,000 enqueues.
+- [ ] 4.4 Move the per-job "Job completed" log in `Worker.process` from Info to Debug, and fix `CompletedJobs`/`FailedJobs` semantics so that `CompletedJobs` counts successes and `FailedJobs` counts failures; update `worker_test.go` and the `/jobs/status` expectations.
+- [ ] 4.5 Replace the list preloads with a projection audit. For each list endpoint (`contracts`, `payments`, `users/:id/payments`, `notifications`, `assignments/pending`), list the fields the frontend reads (`FinteraUI` list views use the flat `project_name`, `lot_name`, `next_payment_*`, `applicant_user_id` fields and the `next_payment` object) and replace nested `Preload` chains with `Joins` plus a narrow `Select` where the response does not need the full nested models. Detail endpoints keep their nested preloads, since the detail views read `contract.lot.project.name`, `applicant_user.full_name`, `payment_schedule` and `ledger_entries`. Keep the flat fields until the frontend drops its fallbacks. Verify each list endpoint with a response-shape test and an `EXPLAIN` snapshot.
+- [ ] 4.6 Set server timeouts in `cmd/api/main.go`: add `ReadHeaderTimeout` of 5s, set the global `WriteTimeout` to 0, and apply per-route deadlines with `http.ResponseController.SetWriteDeadline` (about 30s for JSON routes, longer for export and streaming routes from section 3). Extend read deadlines in upload handlers with `ResponseController.SetReadDeadline`. Do NOT add `http.TimeoutHandler`: it buffers whole responses (conflicts with section 3 streaming), does not stop the handler goroutine, and replaces the response body on timeout. Before merging, verify `ResponseController` deadlines work through the gzip middleware (`gin-contrib/gzip`) and Gin's writer; add an integration test that streams a slow export and a slow upload.
+- [ ] 4.7 Update `docs/guides/operations.md` with the new server timeouts and per-route deadlines, and `docs/architecture/api-and-auth.md` if any route's timeout differs from the default.
+- [ ] 4.8 Run the increment gate: `gofmt`, `go build ./...`, `go test ./...`, `make lint`, `make security`.
+
+## 5. Integration verification (spans all increments)
+
+- [ ] 5.1 Deploy incrementally to Railway and verify on the platform: memory graph shows no >2× baseline spikes during a multi-photo gallery upload, an all-history commissions export, and a wide-range income-flow export; a redeploy shows staggered job starts in the logs and no exit-137 restarts; keep `GOMEMLIMIT=800MiB` (platform variable, outside repo) and watch GC/CPU for thrashing.

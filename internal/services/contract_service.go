@@ -1231,8 +1231,40 @@ const SystemActorID uint = 0
 // ledger to zero. Pending/submitted payments are marked cancelled so collection
 // jobs stop picking them up; paid payments stay untouched and are refunded in
 // the ledger.
+//
+// The whole operation runs in one transaction with the contract row locked
+// before the FSM check, so a concurrent payment approval either waits for the
+// cancellation or is rejected against the cancelled state, and a failure in any
+// step rolls the cancellation back.
 func (s *ContractService) Cancel(ctx context.Context, id uint, note string, actorID uint) (*models.Contract, error) {
-	contract, err := s.repo.FindByIDWithDetails(ctx, id)
+	if s.runInTx == nil {
+		// Focused unit tests build the service without a runner; run the same
+		// logic directly against the wired repositories.
+		return s.cancelCore(ctx, id, note, actorID, false)
+	}
+	var updated *models.Contract
+	err := s.runInTx(ctx, func(repos *repository.Repositories) error {
+		txService := s.WithRepositories(repos)
+		var err error
+		updated, err = txService.cancelCore(ctx, id, note, actorID, true)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// cancelCore performs the cancellation writes. When locking is set, the
+// contract row is loaded FOR UPDATE so the FSM check observes committed state.
+func (s *ContractService) cancelCore(ctx context.Context, id uint, note string, actorID uint, locking bool) (*models.Contract, error) {
+	var contract *models.Contract
+	var err error
+	if locking {
+		contract, err = s.repo.FindByIDWithDetailsForUpdate(ctx, id)
+	} else {
+		contract, err = s.repo.FindByIDWithDetails(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1356,9 +1388,56 @@ func (s *ContractService) Cancel(ctx context.Context, id uint, note string, acto
 	return contract, nil
 }
 
-// Close closes a contract when balance is paid off
+// Close closes a contract when balance is paid off.
+//
+// The close runs in one transaction with the contract row locked before the
+// balance check and the FSM transition, so a cancellation that committed first
+// is observed (and the close is rejected) instead of being overwritten. The
+// write is column-targeted (status, closed_at, active) and never saves the
+// whole row.
 func (s *ContractService) Close(ctx context.Context, id uint) (*models.Contract, error) {
-	contract, err := s.repo.FindByIDWithDetails(ctx, id)
+	var closed *models.Contract
+	if s.runInTx == nil {
+		// Focused unit tests build the service without a runner.
+		var err error
+		closed, err = s.closeCore(ctx, id, false)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.runInTx(ctx, func(repos *repository.Repositories) error {
+			txService := s.WithRepositories(repos)
+			var err error
+			closed, err = txService.closeCore(ctx, id, true)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	// Notify user after commit, so async readers never observe a half-closed
+	// contract.
+	s.worker.EnqueueAsync(func(ctx context.Context) error {
+		return s.notificationSvc.NotifyUser(ctx, closed.ApplicantUserID,
+			"Contrato completado",
+			"¡Felicidades! Tu contrato ha sido completado",
+			models.NotificationTypeContractApproved)
+	})
+
+	return closed, nil
+}
+
+// closeCore performs the close transition on the given (possibly
+// transaction-scoped) service. When locking is set, the row is loaded FOR
+// UPDATE so the balance check and the FSM transition observe committed state.
+func (s *ContractService) closeCore(ctx context.Context, id uint, locking bool) (*models.Contract, error) {
+	var contract *models.Contract
+	var err error
+	if locking {
+		contract, err = s.repo.FindByIDWithDetailsForUpdate(ctx, id)
+	} else {
+		contract, err = s.repo.FindByIDWithDetails(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1384,7 +1463,7 @@ func (s *ContractService) Close(ctx context.Context, id uint) (*models.Contract,
 	contract.ClosedAt = &now
 	contract.Active = false
 
-	if err := s.repo.Update(ctx, contract); err != nil {
+	if err := s.repo.UpdateClose(ctx, contract.ID, now); err != nil {
 		return nil, err
 	}
 
@@ -1394,14 +1473,6 @@ func (s *ContractService) Close(ctx context.Context, id uint) (*models.Contract,
 		lot.Status = models.LotStatusFullyPaid
 		logIgnoredError("mark lot fully paid", s.lotRepo.Update(ctx, lot))
 	}
-
-	// Notify user
-	s.worker.EnqueueAsync(func(ctx context.Context) error {
-		return s.notificationSvc.NotifyUser(ctx, contract.ApplicantUserID,
-			"Contrato completado",
-			"¡Felicidades! Tu contrato ha sido completado",
-			models.NotificationTypeContractApproved)
-	})
 
 	// Audit log
 	logIgnoredError("write contract close audit log", s.auditSvc.Log(ctx, contract.ApplicantUserID, "CLOSE", "Contract", contract.ID,
@@ -1582,75 +1653,45 @@ func (s *ContractService) CreatePrepaymentRequest(ctx context.Context, contractG
 // CapitalRepayment applies a capital repayment to the contract, reducing the
 // pending obligations from the end of the schedule and settling the terminal
 // balance when the repayment covers it.
+//
+// The outstanding-debt guard is a check-then-act, so the whole flow runs in one
+// transaction with the contract row locked: two concurrent repayments can never
+// both see the same outstanding balance and over-credit the ledger.
 func (s *ContractService) CapitalRepayment(ctx context.Context, id uint, amount float64, actorID uint, ip, userAgent string) error {
 	if amount <= 0 {
 		return fmt.Errorf("repayment amount must be greater than 0")
 	}
 
-	// 1. Fetch contract with details (including payments)
-	contract, err := s.repo.FindByIDWithDetails(ctx, id)
-	if err != nil {
-		return fmt.Errorf("failed to load contract: %w", err)
+	var contract *models.Contract
+	if s.runInTx == nil {
+		// Focused unit tests: same logic, without the enclosing transaction.
+		loaded, err := s.repo.FindByIDWithDetails(ctx, id)
+		if err != nil {
+			return fmt.Errorf("failed to load contract: %w", err)
+		}
+		if err := s.capitalRepaymentCore(ctx, loaded, amount); err != nil {
+			return err
+		}
+		contract = loaded
+	} else {
+		if err := s.runInTx(ctx, func(repos *repository.Repositories) error {
+			txService := s.WithRepositories(repos)
+			loaded, err := txService.repo.FindByIDWithDetailsForUpdate(ctx, id)
+			if err != nil {
+				return fmt.Errorf("failed to load contract: %w", err)
+			}
+			if err := txService.capitalRepaymentCore(ctx, loaded, amount); err != nil {
+				return err
+			}
+			contract = loaded
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 
-	// Check contract is approved
-	if contract.Status != models.ContractStatusApproved {
-		return fmt.Errorf("can only apply capital repayment to approved contracts")
-	}
-
-	// The ledger is authoritative: never credit more than the outstanding debt
-	// or the schedule and the balance would disagree.
-	balance, err := s.ledgerRepo.CalculateBalance(ctx, contract.ID)
-	if err != nil {
-		return fmt.Errorf("failed to calculate balance: %w", err)
-	}
-	outstanding := -balance
-	if outstanding <= capitalRepaymentEpsilon {
-		return fmt.Errorf("el contrato no tiene saldo pendiente")
-	}
-	if amount > outstanding+capitalRepaymentEpsilon {
-		return fmt.Errorf("el abono no puede superar el saldo pendiente de L%.2f", outstanding)
-	}
-
-	// 2. Create Payment record for the repayment (to show in schedule/history)
-	now := time.Now()
-	repaymentDescription := fmt.Sprintf("Abono a Capital: L%.2f", amount)
-	repaymentPayment := &models.Payment{
-		ContractID:  contract.ID,
-		Amount:      amount,
-		PaidAmount:  &amount,
-		PaymentDate: &now,
-		Status:      models.PaymentStatusPaid,
-		PaymentType: models.PaymentTypeCapitalRepayment,
-		Description: &repaymentDescription,
-		ApprovedAt:  &now,
-		DueDate:     now, // Using now as due date for recording purposes
-	}
-	if err := s.paymentRepo.Create(ctx, repaymentPayment); err != nil {
-		return fmt.Errorf("failed to create repayment payment record: %w", err)
-	}
-
-	// 3. Create prepayment ledger entry (credit) and link to payment
-	prepaymentEntry := &models.ContractLedgerEntry{
-		ContractID:  contract.ID,
-		PaymentID:   &repaymentPayment.ID,
-		Amount:      amount, // Positive (payment/credit)
-		Description: repaymentDescription,
-		EntryType:   models.EntryTypePrepayment,
-		EntryDate:   now,
-	}
-	if err := s.ledgerRepo.Create(ctx, prepaymentEntry); err != nil {
-		return fmt.Errorf("failed to create ledger entry: %w", err)
-	}
-
-	// 4. Distribute the repayment over the pending obligations. Future
-	// installments are removed or reduced, while the full balance (cash/bank
-	// contracts) is marked as paid once covered.
-	if _, err := applyCapitalToSchedule(ctx, s.paymentRepo, contract.ID, repaymentPayment.ID, amount); err != nil {
-		return err
-	}
-
-	// 5. Update contract balance and lot status if needed
+	// 5. Update contract balance and lot status if needed (post-commit async,
+	// so async readers never observe a half-applied repayment).
 	s.worker.EnqueueAsync(func(ctx context.Context) error {
 		// Calculate current balance
 		balance, err := s.ledgerRepo.CalculateBalance(ctx, contract.ID)
@@ -1678,6 +1719,69 @@ func (s *ContractService) CapitalRepayment(ctx context.Context, id uint, amount 
 	// 6. Audit log
 	logIgnoredError("write capital repayment audit log", s.auditSvc.Log(ctx, actorID, "CAPITAL_REPAYMENT", "Contract", contract.ID,
 		fmt.Sprintf("Abono a capital de L%.2f aplicado al contrato #%d", amount, contract.ID), ip, userAgent))
+
+	return nil
+}
+
+// capitalRepaymentCore performs the guards and writes of a capital repayment
+// on the given (possibly transaction-scoped) service.
+func (s *ContractService) capitalRepaymentCore(ctx context.Context, contract *models.Contract, amount float64) error {
+	// Check contract is approved
+	if contract.Status != models.ContractStatusApproved {
+		return fmt.Errorf("can only apply capital repayment to approved contracts")
+	}
+
+	// The ledger is authoritative: never credit more than the outstanding debt
+	// or the schedule and the balance would disagree.
+	balance, err := s.ledgerRepo.CalculateBalance(ctx, contract.ID)
+	if err != nil {
+		return fmt.Errorf("failed to calculate balance: %w", err)
+	}
+	outstanding := -balance
+	if outstanding <= capitalRepaymentEpsilon {
+		return fmt.Errorf("el contrato no tiene saldo pendiente")
+	}
+	if amount > outstanding+capitalRepaymentEpsilon {
+		return fmt.Errorf("el abono no puede superar el saldo pendiente de L%.2f", outstanding)
+	}
+
+	// Create Payment record for the repayment (to show in schedule/history)
+	now := time.Now()
+	repaymentDescription := fmt.Sprintf("Abono a Capital: L%.2f", amount)
+	repaymentPayment := &models.Payment{
+		ContractID:  contract.ID,
+		Amount:      amount,
+		PaidAmount:  &amount,
+		PaymentDate: &now,
+		Status:      models.PaymentStatusPaid,
+		PaymentType: models.PaymentTypeCapitalRepayment,
+		Description: &repaymentDescription,
+		ApprovedAt:  &now,
+		DueDate:     now, // Using now as due date for recording purposes
+	}
+	if err := s.paymentRepo.Create(ctx, repaymentPayment); err != nil {
+		return fmt.Errorf("failed to create repayment payment record: %w", err)
+	}
+
+	// Create prepayment ledger entry (credit) and link to payment
+	prepaymentEntry := &models.ContractLedgerEntry{
+		ContractID:  contract.ID,
+		PaymentID:   &repaymentPayment.ID,
+		Amount:      amount, // Positive (payment/credit)
+		Description: repaymentDescription,
+		EntryType:   models.EntryTypePrepayment,
+		EntryDate:   now,
+	}
+	if err := s.ledgerRepo.Create(ctx, prepaymentEntry); err != nil {
+		return fmt.Errorf("failed to create ledger entry: %w", err)
+	}
+
+	// Distribute the repayment over the pending obligations. Future
+	// installments are removed or reduced, while the full balance (cash/bank
+	// contracts) is marked as paid once covered.
+	if _, err := applyCapitalToSchedule(ctx, s.paymentRepo, contract.ID, repaymentPayment.ID, amount); err != nil {
+		return err
+	}
 
 	return nil
 }

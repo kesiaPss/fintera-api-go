@@ -3,6 +3,7 @@
 - [x] 1.1 Add `internal/database/migrations/000041_analytics_indexes.up.sql` creating `idx_payments_payment_date`, `idx_payments_status_payment_date`, `idx_contracts_status_active_lot`, `idx_lots_project_status`, replacing `idx_analytics_cache_key_project` with a unique index, and adding the partial unique index `idx_analytics_cache_global_key` on `analytics_cache(cache_key) WHERE project_id IS NULL`; delete pre-existing duplicate cache rows before enforcing uniqueness
 - [x] 1.2 Add the matching `000041_analytics_indexes.down.sql` dropping only those indexes
 - [x] 1.3 Run `make migrate-up` and `make migrate-down` against a local database and confirm both directions succeed
+- [ ] 1.4 Add `internal/database/migrations/000064_ledger_balance_indexes.{up,down}.sql` (next free number after `000063`): a covering index `contract_ledger_entries (contract_id) INCLUDE (amount)` for `CalculateBalance`, and a partial index `contract_ledger_entries (payment_id) WHERE entry_type = 'interest'` for the interest upsert. Capture `EXPLAIN (ANALYZE, BUFFERS)` before and after on a copy of production-like data and record it in the PR; do not drop `idx_ledger_contract_id` or `idx_ledger_payment_id` without evidence they are unused
 
 ## 2. Batched analytics refresh
 
@@ -29,6 +30,7 @@
 - [x] 5.1 In `pkg/logger/gorm.go`, detect `errors.Is(err, gorm.ErrRecordNotFound)` and log it at debug/info without the `SQL Error` label; add a unit test
 - [x] 5.2 Make `logger.Setup` emit structured JSON in every deployed environment (text only when `LOG_FORMAT=text`), so the collector receives a true `level`/`severity`; add a test for the production environment
 - [x] 5.3 Pass `cfg.Environment` into `database.Connect` and use it for the GORM log level instead of `os.Getenv("ENVIRONMENT")`; verify production does not emit per-query INFO logs
+- [ ] 5.4 Gate `LOG_FILE` on environment: `logger.Setup(env)` (currently ignores its argument in `newHandler`) opens the `LOG_FILE` sink only when `env != "production"`; in production the file is not opened, a single Warn is logged when `LOG_FILE` is set but ignored, and stdout remains the only sink. Add tests for production (file not created) and development (file created and receives records). Update `docs/guides/operations.md` (the `LOG_FILE` paragraph) and `docs/guides/development.md` to say the variable is for local runs only
 
 ## 6. Verification and docs
 

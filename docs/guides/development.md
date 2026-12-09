@@ -86,6 +86,7 @@ Source: `internal/config/config.go`.
 | `IDENTITY_DOCUMENTS_REQUIRED` | `false` | When `true`, a contract cannot be created unless its applicant has a DNI and an RTN on file. Keep it `false` until both frontends send the new fields |
 | `MAX_JSON_BODY_BYTES` | `2097152` | Max JSON request body in bytes (multipart uploads exempt) |
 | `WORKER_COUNT` | `5` | Background worker consumers |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` may define the client IP for rate limits. Unset = no proxy trusted (peer IP is the identity); deployments behind a proxy must set it or all clients share one rate-limit bucket |
 | `ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
 | `APP_URL` | `https://fintera.securexapp.com` | Used in internal/admin email links |
 | `PORTAL_URL` | `https://portal.fintera.app` | Customer portal origin for email deep links (`/reserva/:guid/seguimiento`, `/mis-reservas`) |

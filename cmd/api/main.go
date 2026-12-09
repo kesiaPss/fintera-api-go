@@ -122,6 +122,13 @@ func main() {
 
 	// Initialize background worker
 	worker := jobs.NewWorker(cfg.WorkerCount)
+	// Scheduled jobs take a Postgres advisory lock per job name so, with
+	// multiple replicas, only one runs each tick.
+	if sqlDB, err := db.DB(); err == nil {
+		worker.SetJobLocker(jobs.NewAdvisoryLocker(sqlDB))
+	} else {
+		logger.Warn("Background job advisory locking unavailable; jobs may run on every replica", "error", err)
+	}
 	logger.Info("Started background worker", "goroutines", cfg.WorkerCount)
 
 	// Initialize services
@@ -217,6 +224,16 @@ func main() {
 
 func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 	router := gin.New()
+
+	// ClientIP() may consult X-Forwarded-For only for peers listed in
+	// TRUSTED_PROXIES. With the list empty, the TCP peer is authoritative and
+	// forged headers cannot spoof the rate-limit key. Deployments behind a
+	// proxy must configure the platform range, otherwise all clients share one
+	// bucket.
+	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		logger.Error("Invalid TRUSTED_PROXIES value; falling back to no trusted proxies", "error", err)
+		_ = router.SetTrustedProxies(nil)
+	}
 
 	// Cap multipart buffering at 8 MiB in memory; larger file parts spill to
 	// temporary files on disk. This applies to handlers that read uploads
@@ -630,20 +647,23 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 func scheduleJobs(worker *jobs.Worker, svcs *services.Services, backfillRunner *backfills.Runner, backfillRegistry *backfills.Registry) {
 	// Run pending data backfills asynchronously so they never delay the HTTP
 	// server. Each task is recorded in backfill_runs and skipped after a
-	// successful run.
+	// successful run. The advisory lock keeps a second replica from running the
+	// same pending tasks while the first one is still working.
 	worker.EnqueueAsync(func(ctx context.Context) error {
-		for _, result := range backfillRunner.RunPending(ctx, backfillRegistry) {
-			if result.Err != nil {
-				logger.Error("Backfill failed", "task", result.Task.Name, "version", result.Task.Version, "error", result.Err)
-				continue
+		return worker.WithJobLock("startup_backfill", func() error {
+			for _, result := range backfillRunner.RunPending(ctx, backfillRegistry) {
+				if result.Err != nil {
+					logger.Error("Backfill failed", "task", result.Task.Name, "version", result.Task.Version, "error", result.Err)
+					continue
+				}
+				if result.Skipped {
+					logger.Debug("Backfill already completed", "task", result.Task.Name, "version", result.Task.Version)
+					continue
+				}
+				logger.Info("Backfill completed", "task", result.Task.Name, "version", result.Task.Version, "rows", result.Run.RowsAffected)
 			}
-			if result.Skipped {
-				logger.Debug("Backfill already completed", "task", result.Task.Name, "version", result.Task.Version)
-				continue
-			}
-			logger.Info("Backfill completed", "task", result.Task.Name, "version", result.Task.Version, "rows", result.Run.RowsAffected)
-		}
-		return nil
+			return nil
+		})
 	})
 
 	// Use ScheduleEveryImmediate(Jitter) so jobs run once soon after startup

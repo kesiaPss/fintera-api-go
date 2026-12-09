@@ -699,6 +699,15 @@ promoted to a person-level document.
   error; endpoints using Gin binding surface the cap as a `400` binding error.
   Multipart uploads are exempt from this cap and enforce their own
   per-endpoint body and per-file limits.
+- Public routes are rate-limited per client, fixed window: the whole
+  `/api/v1/public` group and `/r/:guid` allow 60 requests/minute, guest
+  reservation creation and reservation access resend allow 5/hour, and public
+  receipt upload allows 10/minute. Responses carry
+  `X-RateLimit-Limit/-Remaining/-Reset` and `Retry-After` on `429`. The limiter
+  is process-local; the client identity comes from `ClientIP()`, which only
+  honors `X-Forwarded-For` for peers listed in `TRUSTED_PROXIES` (empty by
+  default, so the TCP peer is authoritative; deployments behind a proxy must
+  set it or all clients share one bucket).
 - Contract creation uses `multipart/form-data` with a JSON `contract` field,
   optional JSON `user` field, the applicant's `identity_document` (DNI) and
   `rtn_document` files, and optional `documents[N]` attachments. The two typed
@@ -723,6 +732,8 @@ Output is written to `docs/` (`docs.go`, `swagger.json`, `swagger.yaml`).
   project state.
 - `GET /reports/user_information_pdf` currently reuses the user balance PDF.
 - `GET /health` is exposed under `/api/v1` only.
-- There is no request rate limiting.
+- Rate limiting covers the public groups only (`/api/v1/public`, `/r/:guid`,
+  with tighter windows for guest reservation creation, public receipt upload
+  and resend-access). Authenticated routes and login have no limiter yet.
 - Role checks are route-level; ownership checks for payments and contracts are
   performed inside handlers/services rather than uniformly in middleware.

@@ -203,8 +203,11 @@ Applied migrations are immutable. Add the next numbered pair. Seeds live in
 
 ## Known gotchas
 
-- Background jobs are in-process and are not persisted across restarts;
-  multiple replicas duplicate scheduled work.
+- Background jobs are in-process and are not persisted across restarts. Each
+  scheduled tick takes a Postgres advisory lock keyed by job name, so multiple
+  replicas run a given job once per tick (the losing replica logs a skip);
+  jobs still must be idempotent, because a crash between completion and
+  unlock reruns the tick.
 - Local storage is not shared across replicas and may not survive redeploys
   without a persistent volume.
 - `POST /projects/:project_id/approve` is a placeholder.
