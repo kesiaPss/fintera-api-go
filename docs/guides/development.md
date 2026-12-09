@@ -112,7 +112,7 @@ For step-by-step Resend setup (local test inbox, staging and production), see
 | Command | Description |
 | --- | --- |
 | `make deps` | `go mod download` + `go mod tidy` |
-| `make tools` | Install `air`, `swag`, `migrate`, `golangci-lint`, `gosec` |
+| `make tools` | Install `air`, `swag`, `migrate`, `golangci-lint` (`gosec` comes from the `go.mod` tool directive) |
 | `make build` | Build `bin/api` |
 | `make run` | Build and run `bin/api` |
 | `make dev` | Hot reload with `air` (add `LOG_FILE=path` for a file copy) |
@@ -120,7 +120,7 @@ For step-by-step Resend setup (local test inbox, staging and production), see
 | `make test-cover` | Coverage profile + HTML report |
 | `make fmt` | `go fmt ./...` |
 | `make lint` | `golangci-lint run` |
-| `make security` | `gosec ./...` |
+| `make security` | `go tool gosec ./...` (version pinned in `go.mod`/`go.sum`) |
 | `make migrate-up` | Apply all migrations |
 | `make migrate-down` | Roll back one migration |
 | `make migrate-create` | Prompt for a name and create a migration pair |

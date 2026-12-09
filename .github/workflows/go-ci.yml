@@ -115,9 +115,7 @@ jobs:
         cache-dependency-path: go.sum
 
     - name: Run gosec
-      run: |
-        go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
-        "$(go env GOPATH)/bin/gosec" ./...
+      run: go tool gosec ./...
 
     - name: Run govulncheck
       uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f  # v1.1.0
@@ -135,6 +133,9 @@ jobs:
 
     services:
       postgres:
+        # Ephemeral CI service container on a throwaway runner: these
+        # credentials are disposable and localhost-only, never used outside
+        # this job. Not a secret.
         image: postgres:15
         env:
           POSTGRES_USER: postgres
@@ -157,8 +158,11 @@ jobs:
 
     - name: Install golang-migrate
       run: |
-        curl -sSL https://github.com/golang-migrate/migrate/releases/download/v4.20.1/migrate.linux-amd64.tar.gz | tar xz
-        sudo mv migrate /usr/local/bin/migrate
+        curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/migrate.tar.gz \
+          https://github.com/golang-migrate/migrate/releases/download/v4.20.1/migrate.linux-amd64.tar.gz
+        echo "b1e13121d4178b7804a9fb29dca62d57b732390f7e5ae33f2cd65e9b192e1bd4  /tmp/migrate.tar.gz" | sha256sum -c -
+        tar -C /tmp -xzf /tmp/migrate.tar.gz
+        sudo mv /tmp/migrate /usr/local/bin/migrate
 
     - name: Wait for Postgres
       run: |

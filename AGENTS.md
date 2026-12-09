@@ -22,7 +22,7 @@ Run from the repository root.
 
 ```bash
 make deps          # go mod download + tidy
-make tools         # install air, swag, migrate, golangci-lint, gosec
+make tools         # install air, swag, migrate, golangci-lint (gosec comes from go.mod tool directive)
 make build         # build bin/api
 make run           # build and run
 make dev           # hot reload with air (LOG_FILE=trace.log make dev keeps a file copy)
@@ -30,7 +30,7 @@ make test          # go test -v ./...
 make test-cover    # coverage report
 make fmt           # go fmt ./...
 make lint          # golangci-lint run
-make security      # gosec ./...
+make security      # go tool gosec ./... (version pinned in go.mod/go.sum)
 make migrate-up    # apply migrations (needs DATABASE_URL)
 make migrate-down  # roll back one migration
 make seed          # run SQL seeds

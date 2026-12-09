@@ -41,7 +41,6 @@ AIR ?= $(GOBIN)/air
 SWAG ?= $(GOBIN)/swag
 MIGRATE ?= $(GOBIN)/migrate
 GOLANGCI_LINT ?= $(GOBIN)/golangci-lint
-GOSEC ?= $(GOBIN)/gosec
 
 .PHONY: build run dev test test-cover clean deps tools \
 	migrate-up migrate-down migrate-create ensure-migrate \
@@ -104,7 +103,6 @@ tools:
 	@test -x $(SWAG) || $(GO) install github.com/swaggo/swag/cmd/swag@latest
 	@test -x $(MIGRATE) || $(GO) install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
 	@test -x $(GOLANGCI_LINT) || $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
-	@test -x $(GOSEC) || $(GO) install github.com/securego/gosec/v2/cmd/gosec@latest
 	@echo "Tools installed in $(GOBIN)"
 
 # Ensure golang-migrate is available. When Go is absent (Docker runtime
@@ -164,10 +162,9 @@ lint:
 fmt:
 	$(GO) fmt ./...
 
-# Check for security issues (installs gosec when missing)
+# Check for security issues (gosec is pinned through the go.mod tool directive)
 security:
-	@test -x $(GOSEC) || { echo "Installing gosec..."; $(GO) install github.com/securego/gosec/v2/cmd/gosec@latest; }
-	$(GOSEC) ./...
+	$(GO) tool gosec ./...
 
 # Docker commands
 docker-build:
