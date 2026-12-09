@@ -415,6 +415,7 @@ with golang-migrate:
 | 000061 | `banks` registry with a case-insensitive unique name, reference percentage, active flag and timestamps |
 | 000062 | `contracts.bank_id` nullable FK to `banks` + index |
 | 000063 | `payments.bank_id` nullable FK to `banks`, `payments.bank_name` + index |
+| 000064 | `contract_ledger_entries(contract_id) INCLUDE (amount)` covering index and `contract_ledger_entries(payment_id) WHERE entry_type = 'interest'` partial index |
 
 Applied migrations are immutable. Add a new numbered pair instead of editing
 history.
@@ -426,6 +427,15 @@ The analytics workload relies on `idx_payments_payment_date`,
 scope. `idx_payments_contract_due_date` on `payments(contract_id, due_date)`
 covers contract payment history, overdue-reminder lookups, and any query that
 filters by contract and sorts by due date.
+
+The ledger balance refresh (`SUM(amount)` per contract) uses
+`idx_ledger_contract_balance`, a covering index on
+`contract_ledger_entries(contract_id) INCLUDE (amount)` that allows an
+index-only scan; the overdue-interest upsert uses
+`idx_ledger_payment_interest`, a partial index on `(payment_id)` for
+`entry_type = 'interest'`. The older `idx_ledger_contract_id` and
+`idx_ledger_payment_id` indexes stay: they serve the full-row lookups and
+dropping them needs production evidence.
 
 ## Seeds
 
