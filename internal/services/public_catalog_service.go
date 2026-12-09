@@ -179,6 +179,7 @@ func publicLotResponse(lot *models.Lot, projectUnit string) models.PublicLotResp
 		GUID:            lot.GUID,
 		Name:            lot.Name,
 		Status:          lot.Status,
+		Address:         lot.Address,
 		Length:          lot.Length,
 		Width:           lot.Width,
 		Area:            lot.Area(),
