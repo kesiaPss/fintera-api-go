@@ -64,7 +64,7 @@ func publicTestProjects() []models.Project {
 			IsPublished:                  true,
 			IsActive:                     true,
 			Lots: []models.Lot{
-				{ID: 1, GUID: "lot-1", Name: "Lote 1", Status: models.LotStatusAvailable, Length: 10, Width: 20, Price: 30000},
+				{ID: 1, GUID: "lot-1", Name: "Lote 1", Status: models.LotStatusAvailable, Length: 10, Width: 20, Price: 30000, Address: stringPtr("Calle Principal #12")},
 				{ID: 2, GUID: "lot-2", Name: "Lote 2", Status: models.LotStatusReserved, Length: 10, Width: 20, Price: 40000, OverridePrice: &overridePrice},
 				{ID: 3, GUID: "lot-3", Name: "Lote 3", Status: models.LotStatusFinanced, Length: 10, Width: 20, Price: 50000},
 				{ID: 4, GUID: "lot-4", Name: "Lote 4", Status: models.LotStatusFullyPaid, Length: 10, Width: 20, Price: 60000},
@@ -242,6 +242,12 @@ func TestPublicCatalogService_ListLotsAndPaymentInstructions(t *testing.T) {
 	}
 	if lots[0].MeasurementUnit == nil || *lots[0].MeasurementUnit != models.MeasurementUnitM2 {
 		t.Fatalf("measurement_unit = %v, want m2 fallback", lots[0].MeasurementUnit)
+	}
+	if lots[0].Address == nil || *lots[0].Address != "Calle Principal #12" {
+		t.Fatalf("address = %v, want the lot address", lots[0].Address)
+	}
+	if lots[1].Address != nil {
+		t.Fatalf("address = %v, want nil for a lot without address", lots[1].Address)
 	}
 
 	publicInstructions, err := service.ListPaymentInstructions(context.Background(), "project-1")

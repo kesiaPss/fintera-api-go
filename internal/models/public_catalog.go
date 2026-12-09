@@ -50,6 +50,7 @@ type PublicLotResponse struct {
 	GUID            string              `json:"guid"`
 	Name            string              `json:"name"`
 	Status          string              `json:"status"`
+	Address         *string             `json:"address"`
 	Length          float64             `json:"length"`
 	Width           float64             `json:"width"`
 	Area            float64             `json:"area"`
