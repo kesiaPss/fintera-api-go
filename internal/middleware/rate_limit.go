@@ -26,13 +26,19 @@ type rateLimiter struct {
 
 // RateLimit returns a fixed-window, per-IP limiter. It is process-local, which
 // is enough for the public catalog and guest creation limits; a shared store
-// can replace it if the API runs multiple instances. The client identity comes
-// from gin's ClientIP(), which trusts forwarding headers only for peers listed
-// in TRUSTED_PROXIES (see setupRouter), so untrusted clients cannot spoof it.
+// can replace it if the API runs multiple instances.
+//
+// The optional trustedProxies list must match the engine's SetTrustedProxies
+// value. For a request whose TCP peer is in that list, the limiter uses the
+// platform's X-Real-IP header (Railway overwrites it at the edge and
+// recommends it over X-Forwarded-For) and falls back to gin's ClientIP().
+// With no trusted proxies every forwarding header is ignored, so untrusted
+// clients cannot spoof the rate-limit key.
 //
 // The cleanup goroutine lives for the process lifetime: limiters are created
 // once at route-setup time, not per request.
-func RateLimit(limit int, window time.Duration) gin.HandlerFunc {
+func RateLimit(limit int, window time.Duration, trustedProxies ...string) gin.HandlerFunc {
+	trusted := parseTrustedProxies(trustedProxies)
 	l := &rateLimiter{
 		entries: make(map[string]*rateEntry),
 		limit:   limit,
@@ -48,7 +54,7 @@ func RateLimit(limit int, window time.Duration) gin.HandlerFunc {
 	}()
 
 	return func(c *gin.Context) {
-		count, reset := l.allow(c.ClientIP(), time.Now())
+		count, reset := l.allow(clientIdentity(c, trusted), time.Now())
 
 		remaining := limit - count
 		if remaining < 0 {
