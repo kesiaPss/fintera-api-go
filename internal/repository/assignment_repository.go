@@ -95,8 +95,12 @@ func (r *assignmentRepository) FindPendingBySeller(ctx context.Context, sellerID
 	var assignments []models.Assignment
 	err := r.db.WithContext(ctx).
 		Preload("Contract.Lot.Project").
-		Preload("Contract.ApplicantUser").
-		Preload("Seller").
+		Preload("Contract.ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "email")
+		}).
+		Preload("Seller", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "email", "address")
+		}).
 		Where("status = ? AND seller_id = ?", models.AssignmentStatusPending, sellerID).
 		Where("(accept_deadline_at IS NULL OR accept_deadline_at > ?)", time.Now()).
 		Order("accept_deadline_at ASC NULLS LAST").
@@ -108,8 +112,12 @@ func (r *assignmentRepository) FindPendingAll(ctx context.Context) ([]models.Ass
 	var assignments []models.Assignment
 	err := r.db.WithContext(ctx).
 		Preload("Contract.Lot.Project").
-		Preload("Contract.ApplicantUser").
-		Preload("Seller").
+		Preload("Contract.ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "email")
+		}).
+		Preload("Seller", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "email", "address")
+		}).
 		Where("status = ?", models.AssignmentStatusPending).
 		Where("(accept_deadline_at IS NULL OR accept_deadline_at > ?)", time.Now()).
 		Order("accept_deadline_at ASC NULLS LAST").

@@ -522,12 +522,20 @@ func (r *contractRepository) List(ctx context.Context, query *ContractQuery) ([]
 		db = db.Offset((query.Page - 1) * query.PerPage).Limit(query.PerPage)
 	}
 
-	// Load associations (Lot.Project, ApplicantUser, Creator)
+	// Load associations (Lot.Project, ApplicantUser, Creator, Seller). The user
+	// associations are narrowed to the columns the list DTO reads: users rows
+	// are wide (password hash, settings, ...) and the full row is wasted I/O.
 	err := db.
 		Preload("Lot.Project").
-		Preload("ApplicantUser").
-		Preload("Creator").
-		Preload("Seller").
+		Preload("ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "identity", "credit_score")
+		}).
+		Preload("Creator", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name")
+		}).
+		Preload("Seller", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "email")
+		}).
 		Find(&contracts).Error
 
 	if err != nil {
@@ -1330,8 +1338,13 @@ func (r *paymentRepository) List(ctx context.Context, query *ListQuery) ([]model
 	err := db.
 		Select("payments.*"). // Ensure we select only payment fields, especially when joining
 		Preload("Contract.Lot.Project").
-		Preload("Contract.ApplicantUser").
-		Preload("ApprovedByUser").
+		// PaymentResponse only reads these user columns; skip the wide user row.
+		Preload("Contract.ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "identity")
+		}).
+		Preload("ApprovedByUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name")
+		}).
 		Find(&payments).Error
 
 	return payments, total, err
@@ -1900,8 +1913,13 @@ func (r *paymentRepository) FindByUserID(ctx context.Context, userID uint) ([]mo
 		Joins("JOIN contracts ON contracts.id = payments.contract_id").
 		Where("contracts.applicant_user_id = ?", userID).
 		Preload("Contract.Lot.Project").
-		Preload("Contract.ApplicantUser").
-		Preload("ApprovedByUser").
+		// Same narrow projection as List: the response reads only these columns.
+		Preload("Contract.ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "identity")
+		}).
+		Preload("ApprovedByUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name")
+		}).
 		Order("payments.due_date ASC").
 		Find(&payments).Error
 	return payments, err
