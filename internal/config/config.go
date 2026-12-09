@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds all application configuration
@@ -41,6 +42,13 @@ type Config struct {
 
 	// Background Workers
 	WorkerCount int
+	// JobTimeout bounds each background job. A job still running at the
+	// deadline is cancelled through its context and counted as failed.
+	JobTimeout time.Duration
+	// AsyncQueueSize bounds the pending fire-and-forget jobs. When the queue is
+	// full, new jobs are dropped with a warning instead of spawning unbounded
+	// goroutines.
+	AsyncQueueSize int
 
 	// CORS
 	AllowedOrigins []string
@@ -91,6 +99,8 @@ func Load() (*Config, error) {
 		IdentityDocumentsRequiredSet: getEnv("IDENTITY_DOCUMENTS_REQUIRED", "") != "",
 		MaxJSONBodyBytes:             getEnvAsInt64("MAX_JSON_BODY_BYTES", 2097152), // 2 MiB
 		WorkerCount:                  getEnvAsInt("WORKER_COUNT", 5),
+		JobTimeout:                   getEnvAsDuration("JOB_TIMEOUT", 15*time.Minute),
+		AsyncQueueSize:               getEnvAsInt("ASYNC_QUEUE_SIZE", 200),
 		AllowedOrigins:               getEnvAsSlice("ALLOWED_ORIGINS", []string{"*"}),
 		TrustedProxies:               getEnvAsList("TRUSTED_PROXIES"),
 		AppURL:                       getEnv("APP_URL", "https://fintera.securexapp.com"),
@@ -119,6 +129,15 @@ func Load() (*Config, error) {
 	// Set default JWT secret for development
 	if cfg.JWTSecret == "" {
 		cfg.JWTSecret = "dev-secret-change-in-production"
+	}
+
+	// A zero or negative duration would disable the job deadline; keep the
+	// documented default instead. The queue needs room for at least one job.
+	if cfg.JobTimeout <= 0 {
+		cfg.JobTimeout = 15 * time.Minute
+	}
+	if cfg.AsyncQueueSize <= 0 {
+		cfg.AsyncQueueSize = 200
 	}
 
 	return cfg, nil
@@ -165,6 +184,20 @@ func getEnvAsBool(key string, defaultValue bool) bool {
 		return defaultValue
 	}
 	value, err := strconv.ParseBool(valueStr)
+	if err != nil {
+		return defaultValue
+	}
+	return value
+}
+
+// getEnvAsDuration reads an environment variable as a Go duration string
+// (for example "15m", "30s"). Unset or invalid values keep the default.
+func getEnvAsDuration(key string, defaultValue time.Duration) time.Duration {
+	valueStr := getEnv(key, "")
+	if valueStr == "" {
+		return defaultValue
+	}
+	value, err := time.ParseDuration(valueStr)
 	if err != nil {
 		return defaultValue
 	}

@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rollbar/rollbar-go"
 
 	"github.com/sjperalta/fintera-api/pkg/logger"
 )
+
+// defaultJobTimeout bounds a single job when no timeout is configured.
+const defaultJobTimeout = 15 * time.Minute
 
 // Job represents a background task
 type Job func(ctx context.Context) error
@@ -23,15 +27,32 @@ type Worker struct {
 	stopScheduler context.CancelFunc
 	wg            sync.WaitGroup
 	queue         chan Job
-	asyncSem      chan struct{}
-	maxConcurrent int
-	stats         WorkerStats
-	statsMu       sync.RWMutex
-	mu            sync.RWMutex
-	closed        bool
+	// asyncQueue bounds the fire-and-forget backlog: a burst larger than its
+	// buffer is dropped with a warning instead of spawning goroutines.
+	asyncQueue     chan Job
+	asyncQueueSize int
+	jobTimeout     atomic.Int64 // time.Duration
+	maxConcurrent  int
+	stats          WorkerStats
+	statsMu        sync.RWMutex
+	mu             sync.RWMutex
+	closed         bool
 	// locker serializes scheduled jobs across replicas. When nil, jobs run on
 	// every replica (single-instance and test setups).
 	locker JobLocker
+}
+
+// WorkerOption customizes a Worker at construction.
+type WorkerOption func(*Worker)
+
+// WithAsyncQueueSize bounds the number of fire-and-forget jobs that may wait
+// for an async worker. EnqueueAsync drops new jobs once the queue is full.
+func WithAsyncQueueSize(size int) WorkerOption {
+	return func(w *Worker) {
+		if size > 0 {
+			w.asyncQueueSize = size
+		}
+	}
 }
 
 // WorkerStats holds statistics about the worker. CompletedJobs counts
@@ -45,7 +66,7 @@ type WorkerStats struct {
 }
 
 // NewWorker creates a worker with N concurrent processors
-func NewWorker(numWorkers int) *Worker {
+func NewWorker(numWorkers int, opts ...WorkerOption) *Worker {
 	ctx, cancel := context.WithCancel(context.Background())
 	stopCtx, stopScheduler := context.WithCancel(context.Background())
 	// Allow 2x workers for async jobs
@@ -55,14 +76,19 @@ func NewWorker(numWorkers int) *Worker {
 	}
 
 	w := &Worker{
-		ctx:           ctx,
-		cancel:        cancel,
-		stopCtx:       stopCtx,
-		stopScheduler: stopScheduler,
-		queue:         make(chan Job, 100),
-		asyncSem:      make(chan struct{}, asyncLimit),
-		maxConcurrent: asyncLimit,
+		ctx:            ctx,
+		cancel:         cancel,
+		stopCtx:        stopCtx,
+		stopScheduler:  stopScheduler,
+		queue:          make(chan Job, 100),
+		asyncQueueSize: 200,
+		maxConcurrent:  asyncLimit,
 	}
+	for _, opt := range opts {
+		opt(w)
+	}
+	w.asyncQueue = make(chan Job, w.asyncQueueSize)
+	w.jobTimeout.Store(int64(defaultJobTimeout))
 
 	// Start worker goroutines
 	for i := 0; i < numWorkers; i++ {
@@ -70,7 +96,22 @@ func NewWorker(numWorkers int) *Worker {
 		go w.process(i)
 	}
 
+	// Async processors drain the bounded fire-and-forget queue.
+	for i := 0; i < asyncLimit; i++ {
+		w.wg.Add(1)
+		go w.processAsync()
+	}
+
 	return w
+}
+
+// SetJobTimeout bounds each background job's context. A non-positive value
+// keeps the default. Set it before serving traffic.
+func (w *Worker) SetJobTimeout(timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = defaultJobTimeout
+	}
+	w.jobTimeout.Store(int64(timeout))
 }
 
 // SetJobLocker wires a locker (e.g. jobs.NewAdvisoryLocker) that makes every
@@ -120,36 +161,51 @@ func (w *Worker) Enqueue(job Job) {
 	}
 }
 
-// EnqueueAsync runs a job in a new goroutine (fire-and-forget), bounded by semaphore
+// EnqueueAsync schedules a fire-and-forget job on the bounded async queue. When
+// the queue is full the job is dropped with a warning: these jobs are
+// best-effort side effects, and blocking the caller or spawning one goroutine
+// per job would let a burst exhaust memory.
 func (w *Worker) EnqueueAsync(job Job) {
-	w.mu.Lock()
+	w.mu.RLock()
+	defer w.mu.RUnlock()
 	if w.closed {
-		w.mu.Unlock()
 		return
 	}
-	w.wg.Add(1)
-	w.mu.Unlock()
 
-	go func() {
-		defer w.wg.Done()
-		// Acquire semaphore to limit concurrency
-		w.asyncSem <- struct{}{}
-		defer func() { <-w.asyncSem }()
-
-		w.trackJobStart()
-
-		if err := w.execute(job); err != nil {
-			logger.Error(fmt.Sprintf("[Worker] Async job error: %v", err))
-			w.trackJobEnd(false)
-			return
-		}
-		w.trackJobEnd(true)
-	}()
+	select {
+	case w.asyncQueue <- job:
+	default:
+		logger.Warn("[Worker] Async queue full, dropping job")
+	}
 }
 
-// execute runs a job and converts panics into errors, reporting them to
-// Rollbar. Background goroutines are not covered by Gin's recovery middleware,
-// so without this a panicking job would crash the whole process.
+// processAsync drains the bounded fire-and-forget queue.
+func (w *Worker) processAsync() {
+	defer w.wg.Done()
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case job, ok := <-w.asyncQueue:
+			if !ok {
+				return
+			}
+			w.trackJobStart()
+			if err := w.execute(job); err != nil {
+				logger.Error(fmt.Sprintf("[Worker] Async job error: %v", err))
+				w.trackJobEnd(false)
+				continue
+			}
+			w.trackJobEnd(true)
+		}
+	}
+}
+
+// execute runs a job under the configured deadline and converts panics into
+// errors, reporting them to Rollbar. Background goroutines are not covered by
+// Gin's recovery middleware, so without this a panicking job would crash the
+// whole process. A job that returns nil after its deadline is reported as a
+// timeout so the caller counts it as a failure.
 func (w *Worker) execute(job Job) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -157,7 +213,20 @@ func (w *Worker) execute(job Job) (err error) {
 			reportToRollbar(err)
 		}
 	}()
-	return job(w.ctx)
+
+	timeout := time.Duration(w.jobTimeout.Load())
+	ctx := w.ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(w.ctx, timeout)
+		defer cancel()
+	}
+
+	err = job(ctx)
+	if err == nil && ctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("job timed out after %s", timeout)
+	}
+	return err
 }
 
 // process handles jobs from the queue
@@ -320,6 +389,7 @@ func (w *Worker) Shutdown(ctx context.Context) error {
 	w.closed = true
 	w.stopScheduler()
 	close(w.queue)
+	close(w.asyncQueue)
 	w.mu.Unlock()
 
 	done := make(chan struct{})

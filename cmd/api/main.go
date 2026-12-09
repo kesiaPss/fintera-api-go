@@ -121,7 +121,8 @@ func main() {
 	repos := repository.NewRepositories(db)
 
 	// Initialize background worker
-	worker := jobs.NewWorker(cfg.WorkerCount)
+	worker := jobs.NewWorker(cfg.WorkerCount, jobs.WithAsyncQueueSize(cfg.AsyncQueueSize))
+	worker.SetJobTimeout(cfg.JobTimeout)
 	// Scheduled jobs take a Postgres advisory lock per job name so, with
 	// multiple replicas, only one runs each tick.
 	if sqlDB, err := db.DB(); err == nil {

@@ -190,6 +190,14 @@ Recurring jobs run inside each API process. Consequences:
   and dies with the connection, so a crashed replica cannot strand a job.
 - Long-running jobs compete with request workers only via goroutines; there is
   no separate job process.
+- Each job runs under a deadline (`JOB_TIMEOUT`, default 15m). A job that
+  ignores its context is not killed, but it is reported as timed out and
+  counted as failed once it returns.
+- Fire-and-forget jobs (notifications, emails) use a bounded queue
+  (`ASYNC_QUEUE_SIZE`, default 200) drained by the async workers. When the
+  queue is full, new jobs are dropped and logged as
+  `Async queue full, dropping job`; this is deliberate backpressure so a burst
+  cannot spawn unbounded goroutines.
 
 For higher scale, move scheduling to a dedicated worker deployment or external
 scheduler.
