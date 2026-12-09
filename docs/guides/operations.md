@@ -156,6 +156,19 @@ binding). Profile pictures are dimension-checked before decoding (max 4096 px
 per side, 16M pixels total) so a compressed pixel bomb cannot expand into
 hundreds of MB of bitmap memory.
 
+Connection timeouts are per route (`middleware.RequestDeadlines`, registered
+before the gzip middleware so it can set the deadline on the raw writer):
+
+- `ReadHeaderTimeout` 5s; `ReadTimeout` 15s for ordinary requests.
+- Multipart requests extend the read deadline to 2 minutes
+  (`UploadReadTimeout`), so a 10 MB upload does not need a fast link.
+- `WriteTimeout` is 0 globally. JSON responses get a 30s write deadline;
+  report exports (`*_export`), PDFs (`*_pdf`), receipt/document downloads,
+  and the static `/uploads` and `/receipts` roots get 10 minutes
+  (`LongWriteTimeout`). `http.TimeoutHandler` is deliberately not used: it
+  buffers the whole response, does not stop the handler, and would break the
+  streamed exports.
+
 Public routes are rate-limited per client (see `api-and-auth.md`). The limiter
 identifies a client in this order: for a request whose TCP peer is in
 `TRUSTED_PROXIES`, the platform's `X-Real-IP` header (validated as an IP), then

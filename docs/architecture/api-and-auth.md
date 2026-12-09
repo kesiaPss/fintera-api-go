@@ -699,6 +699,11 @@ promoted to a person-level document.
   error; endpoints using Gin binding surface the cap as a `400` binding error.
   Multipart uploads are exempt from this cap and enforce their own
   per-endpoint body and per-file limits.
+- Connection deadlines are per route: 15s read for ordinary requests
+  (2 minutes for multipart bodies), and a write deadline of 30s for JSON
+  responses versus 10 minutes for report exports, PDFs, downloads and the
+  static upload roots. A request that exceeds its write deadline is cut off
+  rather than holding the connection.
 - Public routes are rate-limited per client, fixed window: the whole
   `/api/v1/public` group and `/r/:guid` allow 60 requests/minute, guest
   reservation creation and reservation access resend allow 5/hour, and public

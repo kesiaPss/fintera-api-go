@@ -158,12 +158,17 @@ func main() {
 	}
 
 	// Create HTTP server
+	// All request deadlines are per route (see RequestDeadlines): the server
+	// keeps a short header timeout, a read timeout tuned for JSON bodies
+	// (multipart uploads extend it), and no global write timeout because
+	// streamed report exports legitimately take minutes.
 	server := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      0,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	// Start server in a goroutine
@@ -255,6 +260,9 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 	}
 	router.Use(gin.Recovery())
 	router.Use(middleware.RequestLogger())
+	// Deadlines must be set before the gzip middleware wraps the writer: the
+	// raw writer is the one that supports SetWriteDeadline.
+	router.Use(middleware.RequestDeadlines())
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
 
