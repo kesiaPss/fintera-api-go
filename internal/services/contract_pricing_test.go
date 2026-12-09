@@ -169,7 +169,7 @@ func TestValidateContractPricing(t *testing.T) {
 
 	t.Run("zero policy fields fall back to defaults", func(t *testing.T) {
 		withSchedulePolicy(t, models.SettingsPolicy{})
-		contract := pricingContract(models.FinancingTypeDirect, 100000, 10000, 5000, 12)
+		contract := pricingContract(models.FinancingTypeDirect, 100000, 5000, 2500, 12)
 		if got := pricingCode(t, ValidateContractPricing(contract)); got != PricingErrDownPaymentBelowMinimum {
 			t.Errorf("code = %q, want %q", got, PricingErrDownPaymentBelowMinimum)
 		}
@@ -208,8 +208,8 @@ func TestContractService_CreateRejectsInvalidPricing(t *testing.T) {
 	lotRepo.On("FindByID", ctx, uint(1)).Return(lot, nil)
 
 	amount := 100000.0
-	down := 10000.0
-	reserve := 5000.0
+	down := 5000.0
+	reserve := 2500.0
 	contract := &models.Contract{
 		LotID:           1,
 		ApplicantUserID: 2,

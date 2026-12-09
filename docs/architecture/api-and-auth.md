@@ -256,6 +256,7 @@ User-account rules enforced by `UserHandler`:
 | `GET` | `/contracts/:guid/assignments` |
 | `POST` | `/contracts/:guid/assignments` |
 | `POST` | `/contracts/:guid/reminder` |
+| `PATCH` | `/contracts/:guid/conditions` |
 | `POST` | `/contracts/:guid/identity_documents` |
 | `POST` | `/payments/:payment_id/approve` |
 | `POST` | `/payments/:payment_id/reject` |

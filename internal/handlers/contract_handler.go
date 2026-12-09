@@ -975,14 +975,56 @@ func (h *ContractHandler) RepairSchedule(c *gin.Context) {
 // @Param contract_id path int true "Contract ID"
 // @Param project_id path int true "Project ID"
 // @Param lot_id path int true "Lot ID"
+// @Param request body approveConditionsRequest false "Optional negotiated conditions applied before approval"
 // @Success 200 {object} models.ContractResponse
 // @Security BearerAuth
 // @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/approve [post]
+type approveConditionsRequest struct {
+	LotPrice           *float64 `json:"lot_price"`
+	DownPaymentPercent *float64 `json:"down_payment_percent"`
+	ReserveAmount      *float64 `json:"reserve_amount"`
+	PaymentTerm        *int     `json:"payment_term"`
+}
+
 func (h *ContractHandler) Approve(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
-	contract, err := h.contractService.Approve(c.Request.Context(), uint(id), middleware.GetUserID(c))
+	var conditions *services.ApproveConditionsInput
+	if c.Request != nil && c.Request.Body != nil && c.Request.ContentLength != 0 {
+		var req approveConditionsRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Formato JSON inválido: " + err.Error()})
+			return
+		}
+		if req.LotPrice != nil || req.DownPaymentPercent != nil ||
+			req.ReserveAmount != nil || req.PaymentTerm != nil {
+			conditions = &services.ApproveConditionsInput{
+				LotPrice:           req.LotPrice,
+				DownPaymentPercent: req.DownPaymentPercent,
+				ReserveAmount:      req.ReserveAmount,
+				PaymentTerm:        req.PaymentTerm,
+			}
+		}
+	}
+
+	var contract *models.Contract
+	var err error
+	if conditions != nil {
+		contract, err = h.contractService.ApproveWithConditions(c.Request.Context(), uint(id), middleware.GetUserID(c), conditions)
+	} else {
+		contract, err = h.contractService.Approve(c.Request.Context(), uint(id), middleware.GetUserID(c))
+	}
 	if err != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		switch {
+		case errors.Is(err, services.ErrReservationLocked):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "RESERVATION_LOCKED"})
+		case errors.Is(err, services.ErrInvalidConditionsPrice):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		default:
+			if writePricingError(c, err) {
+				return
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		}
 		return
 	}
 	// Reload so the response includes the generated payment schedule and the
@@ -1363,4 +1405,68 @@ func parseBankCreditDetails(financingType, bankName, creditStatus string) (*stri
 		statusPtr = &normalized
 	}
 	return namePtr, statusPtr, nil
+}
+
+type adjustConditionsRequest struct {
+	LotPrice           *float64 `json:"lot_price"`
+	DownPaymentPercent *float64 `json:"down_payment_percent"`
+	ReserveAmount      *float64 `json:"reserve_amount"`
+	PaymentTerm        *int     `json:"payment_term"`
+}
+
+// @Summary Adjust Contract Conditions
+// @Description Recalculate the negotiated lot price and prima of an approved or signed contract and regenerate only its unpaid schedule rows (Admin). Paid rows and the reservation are preserved; the change is audited.
+// @Tags Contracts
+// @Accept json
+// @Produce json
+// @Param guid path string true "Contract GUID"
+// @Param request body adjustConditionsRequest true "Negotiated price, prima, reservation and term"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 404 {object} map[string]string
+// @Failure 409 {object} map[string]interface{}
+// @Failure 422 {object} map[string]string
+// @Security BearerAuth
+// @Router /contracts/{guid}/conditions [patch]
+func (h *ContractHandler) AdjustConditions(c *gin.Context) {
+	guid := c.Param("guid")
+	var req adjustConditionsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Formato JSON inválido: " + err.Error()})
+		return
+	}
+	if req.LotPrice == nil || req.DownPaymentPercent == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lot_price y down_payment_percent son requeridos"})
+		return
+	}
+
+	updated, err := h.contractService.AdjustConditions(c.Request.Context(), guid, services.ContractConditionsInput{
+		LotPrice:           *req.LotPrice,
+		DownPaymentPercent: *req.DownPaymentPercent,
+		ReserveAmount:      req.ReserveAmount,
+		PaymentTerm:        req.PaymentTerm,
+		ActorID:            middleware.GetUserID(c),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrPaymentsInReview):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PAYMENTS_IN_REVIEW"})
+		case errors.Is(err, services.ErrReservationLocked):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "RESERVATION_LOCKED"})
+		case errors.Is(err, services.ErrConditionsState):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		case errors.Is(err, services.ErrInvalidConditionsPrice):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		case errors.Is(err, services.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "Contrato no encontrado"})
+		default:
+			if writePricingError(c, err) {
+				return
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"contract": updated.ToResponse(), "message": "Condiciones actualizadas y calendario regenerado"})
 }

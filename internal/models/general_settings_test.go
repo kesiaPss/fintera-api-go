@@ -45,3 +45,29 @@ func restorePolicy(t *testing.T, hours int) {
 	t.Helper()
 	setHoldHours(t, hours)
 }
+
+func TestPrimaDefaultPercentClampsIntoTheConfiguredRange(t *testing.T) {
+	// A row predating the column falls back to 50 inside the stored window.
+	legacy := DefaultGeneralSettings()
+	legacy.DownPaymentDefaultPercent = 0
+	legacy.DownPaymentMinPercent = 60
+	legacy.DownPaymentMaxPercent = 80
+	if got := legacy.ToResponse().DownPaymentDefaultPercent; got != 60 {
+		t.Errorf("legacy default = %v, want 60 (clamped to the minimum)", got)
+	}
+	if got := legacy.ToPolicy().DownPaymentDefaultPercent; got != 60 {
+		t.Errorf("legacy policy default = %v, want 60", got)
+	}
+
+	above := DefaultGeneralSettings()
+	above.DownPaymentDefaultPercent = 95
+	if got := above.ToResponse().DownPaymentDefaultPercent; got != 80 {
+		t.Errorf("above-range default = %v, want 80 (clamped to the maximum)", got)
+	}
+
+	kept := DefaultGeneralSettings()
+	kept.DownPaymentDefaultPercent = 40
+	if got := kept.ToPolicy().DownPaymentDefaultPercent; got != 40 {
+		t.Errorf("in-range default = %v, want 40", got)
+	}
+}

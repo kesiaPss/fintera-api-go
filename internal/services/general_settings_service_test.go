@@ -315,6 +315,9 @@ func TestValidatePolicyFields(t *testing.T) {
 			s.DownPaymentMaxPercent = 80
 		}, ErrInvalidPercentRange},
 		{"prima minimum zero", func(s *models.GeneralSettings) { s.DownPaymentMinPercent = 0 }, ErrInvalidPercentRange},
+		{"default prima below the minimum", func(s *models.GeneralSettings) { s.DownPaymentDefaultPercent = 5 }, ErrInvalidDownPaymentDefault},
+		{"default prima above the maximum", func(s *models.GeneralSettings) { s.DownPaymentDefaultPercent = 90 }, ErrInvalidDownPaymentDefault},
+		{"default prima zero", func(s *models.GeneralSettings) { s.DownPaymentDefaultPercent = 0 }, ErrInvalidDownPaymentDefault},
 		{"prima maximum above one hundred", func(s *models.GeneralSettings) { s.DownPaymentMaxPercent = 101 }, ErrInvalidPercentRange},
 		{"reserve percent zero", func(s *models.GeneralSettings) { s.ReservationMinPercent = 0 }, ErrInvalidReservationPercent},
 		{"reserve percent above one hundred", func(s *models.GeneralSettings) { s.ReservationMinPercent = 150 }, ErrInvalidReservationPercent},
@@ -495,6 +498,7 @@ func withPolicyDefaults(s models.GeneralSettings) *models.GeneralSettings {
 	s.BankPaymentDueMonths = def.BankPaymentDueMonths
 	s.CashPaymentDueMonths = def.CashPaymentDueMonths
 	s.DownPaymentMinPercent = def.DownPaymentMinPercent
+	s.DownPaymentDefaultPercent = def.DownPaymentDefaultPercent
 	s.DownPaymentMaxPercent = def.DownPaymentMaxPercent
 	s.PaymentTermMin = def.PaymentTermMin
 	s.PaymentTermMax = def.PaymentTermMax
