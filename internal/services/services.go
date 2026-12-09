@@ -39,6 +39,8 @@ type Services struct {
 	HistoricalSale *HistoricalSaleService
 	// IdentityDocument serves the DNI and the RTN of a person.
 	IdentityDocument *IdentityDocumentService
+	// Bank is the financing bank registry.
+	Bank *BankService
 }
 
 // NewServices creates all service instances
@@ -102,13 +104,18 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 	)
 	contractSvc.SetIdentityDocumentService(identityDocumentSvc)
 
+	bankSvc := NewBankService(repos.Bank, auditSvc)
+	contractSvc.SetBankService(bankSvc)
+	paymentSvc := NewPaymentService(repos.Payment, repos.Contract, repos.Lot, repos.Ledger, contractSvc, notificationSvc, emailSvc, auditSvc, storage, worker)
+	paymentSvc.SetBankService(bankSvc)
+
 	return &Services{
 		Auth:             NewAuthService(repos.User, repos.RefreshToken, cfg),
 		User:             userSvc,
 		Project:          NewProjectService(repos.Project, repos.Lot, auditSvc),
 		Lot:              NewLotService(repos.Lot, repos.Project, auditSvc),
 		Contract:         contractSvc,
-		Payment:          NewPaymentService(repos.Payment, repos.Contract, repos.Lot, repos.Ledger, contractSvc, notificationSvc, emailSvc, auditSvc, storage, worker),
+		Payment:          paymentSvc,
 		Notification:     notificationSvc,
 		Report:           reportSvc,
 		Audit:            auditSvc, // Assign AuditService
@@ -129,5 +136,6 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 		Commission:       commissionSvc,
 		HistoricalSale:   historicalSvc,
 		IdentityDocument: identityDocumentSvc,
+		Bank:             bankSvc,
 	}
 }

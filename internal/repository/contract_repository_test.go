@@ -278,6 +278,28 @@ func TestPaymentRepository_ListProjectAndSellerScopeJoinSQL(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestPaymentRepository_ListFiltersByBankID(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewPaymentRepository(db)
+
+	query := NewListQuery()
+	query.Filters["bank_id"] = "9"
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "payments" WHERE payments\.bank_id = \$1`).
+		WithArgs("9").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`SELECT payments\.\* FROM "payments" WHERE payments\.bank_id = \$1`).
+		WithArgs("9", sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	payments, total, err := repo.List(context.Background(), query)
+
+	require.NoError(t, err)
+	assert.Empty(t, payments)
+	assert.Equal(t, int64(0), total)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestPaymentRepository_ListSearchMatchesPaymentIDSQL(t *testing.T) {
 	db, mock := setupMockDB(t)
 	repo := NewPaymentRepository(db)

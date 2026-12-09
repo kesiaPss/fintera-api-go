@@ -5,6 +5,23 @@ import (
 	"time"
 )
 
+func TestPaymentToResponseExposesTheReceiptBank(t *testing.T) {
+	bankID := uint(3)
+	bankName := "BAC Credomatic"
+	response := (&Payment{ID: 1, BankID: &bankID, BankName: &bankName}).ToResponse()
+	if response.BankID == nil || *response.BankID != bankID {
+		t.Errorf("bank_id = %v, want %d", response.BankID, bankID)
+	}
+	if response.BankName == nil || *response.BankName != bankName {
+		t.Errorf("bank_name = %v, want %q", response.BankName, bankName)
+	}
+
+	legacy := (&Payment{ID: 2}).ToResponse()
+	if legacy.BankID != nil || legacy.BankName != nil {
+		t.Errorf("legacy bank fields = %v / %v, want nulls", legacy.BankID, legacy.BankName)
+	}
+}
+
 func TestPaymentToResponseIncludesContractGUID(t *testing.T) {
 	payment := &Payment{
 		ID:         1,

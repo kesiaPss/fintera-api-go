@@ -2,7 +2,9 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sjperalta/fintera-api/internal/jobs"
@@ -25,6 +27,12 @@ type UserFinancingSummary struct {
 	Currency  string  `json:"currency"`
 }
 
+// Receipt bank validation errors.
+var (
+	ErrReceiptBankRequired = errors.New("el comprobante requiere el banco de origen")
+	ErrReceiptBankInvalid  = errors.New("la referencia bancaria del comprobante no es válida")
+)
+
 type PaymentService struct {
 	repo            repository.PaymentRepository
 	contractRepo    repository.ContractRepository
@@ -36,6 +44,7 @@ type PaymentService struct {
 	auditSvc        *AuditService
 	storage         *storage.LocalStorage
 	worker          *jobs.Worker
+	bankSvc         *BankService
 }
 
 func NewPaymentService(
@@ -62,6 +71,12 @@ func NewPaymentService(
 		storage:         storage,
 		worker:          worker,
 	}
+}
+
+// SetBankService wires the financing bank registry. Keeping it as a setter
+// preserves the constructor used by focused unit tests.
+func (s *PaymentService) SetBankService(bank *BankService) {
+	s.bankSvc = bank
 }
 
 func (s *PaymentService) FindByID(ctx context.Context, id uint) (*models.Payment, error) {
@@ -301,10 +316,14 @@ type PaymentReceiptDetails struct {
 	PaymentMethod       string
 	PaymentDate         *time.Time
 	Note                string
+	// BankID references the registry bank; BankName is the free-text "other"
+	// bank. Exactly one of them is required.
+	BankID   *uint
+	BankName string
 }
 
 func (s *PaymentService) UpdateReceiptPath(ctx context.Context, id uint, path string) error {
-	return s.UpdateReceipt(ctx, id, path, PaymentReceiptDetails{}, 0)
+	return s.updateReceipt(ctx, id, path, PaymentReceiptDetails{}, 0, false)
 }
 
 // ValidateReceiptUpload rejects receipts for payments that no longer accept
@@ -345,6 +364,10 @@ func (s *PaymentService) ValidateReceiptUpload(ctx context.Context, payment *mod
 // collection details (received amount, method, payment date, reference and
 // note). The payment still waits for admin approval.
 func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path string, details PaymentReceiptDetails, actorID uint) error {
+	return s.updateReceipt(ctx, id, path, details, actorID, true)
+}
+
+func (s *PaymentService) updateReceipt(ctx context.Context, id uint, path string, details PaymentReceiptDetails, actorID uint, requireBank bool) error {
 	payment, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
@@ -352,6 +375,11 @@ func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path string
 
 	if err := s.ValidateReceiptUpload(ctx, payment); err != nil {
 		return err
+	}
+	if requireBank {
+		if err := s.applyReceiptBank(ctx, payment, details); err != nil {
+			return err
+		}
 	}
 
 	payment.DocumentPath = &path
@@ -398,6 +426,39 @@ func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path string
 			"Comprobante de pago cargado, pendiente de revisión", "", ""))
 	}
 
+	return nil
+}
+
+// applyReceiptBank validates the receipt's bank reference and stores both the
+// id and the readable name. The registry name is frozen at upload time so a
+// later rename does not rewrite the receipt history.
+func (s *PaymentService) applyReceiptBank(ctx context.Context, payment *models.Payment, details PaymentReceiptDetails) error {
+	name := strings.TrimSpace(details.BankName)
+	hasName := name != ""
+	hasID := details.BankID != nil && *details.BankID != 0
+	switch {
+	case hasID && hasName:
+		return ErrReceiptBankInvalid
+	case !hasID && !hasName:
+		return ErrReceiptBankRequired
+	}
+	if hasID {
+		if s.bankSvc == nil {
+			return ErrReceiptBankInvalid
+		}
+		bank, err := s.bankSvc.Resolve(ctx, *details.BankID)
+		if err != nil {
+			return ErrReceiptBankInvalid
+		}
+		payment.BankID = &bank.ID
+		payment.BankName = &bank.Name
+		return nil
+	}
+	if len([]rune(name)) > MaxBankNameLength {
+		return ErrReceiptBankInvalid
+	}
+	payment.BankID = nil
+	payment.BankName = &name
 	return nil
 }
 

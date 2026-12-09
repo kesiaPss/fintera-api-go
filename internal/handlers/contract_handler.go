@@ -330,7 +330,7 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 	// bank check the declared prima's window and the reserve's share of it;
 	// cash checks the reserve against the prima the policy derives.
 	maxPaymentDateStr := strings.TrimSpace(c.Request.FormValue("contract[max_payment_date]"))
-	bankName := strings.TrimSpace(c.Request.FormValue("contract[bank_name]"))
+	bankIDStr := strings.TrimSpace(c.Request.FormValue("contract[bank_id]"))
 	bankCreditStatusStr := strings.TrimSpace(c.Request.FormValue("contract[bank_credit_status]"))
 	note := c.Request.FormValue("contract[note]")
 	applicantUserIDStr := c.Request.FormValue("contract[applicant_user_id]")
@@ -371,8 +371,9 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 		return
 	}
 
-	// Bank details only apply to bank financing. Empty means "not provided".
-	bankNamePtr, bankCreditStatusPtr, err := parseBankCreditDetails(financingType, bankName, bankCreditStatusStr)
+	// Bank details only apply to bank financing. New bank reservations must
+	// reference a registry bank; the readable name is derived by the service.
+	bankIDPtr, bankCreditStatusPtr, err := parseBankDetails(financingType, bankIDStr, bankCreditStatusStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -542,7 +543,7 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 		ReserveAmount:    &reserveAmount,
 		DownPayment:      &downPayment,
 		MaxPaymentDate:   maxPaymentDate,
-		BankName:         bankNamePtr,
+		BankID:           bankIDPtr,
 		BankCreditStatus: bankCreditStatusPtr,
 		Note:             &note,
 		Status:           models.ContractStatusPending,
@@ -627,11 +628,37 @@ func writeContractCreationError(c *gin.Context, err error, guest bool) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "No hay vendedores activos", "code": "NO_ACTIVE_SELLERS"})
 		return
 	}
+	if errors.Is(err, services.ErrBankRequired) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "BANK_REQUIRED"})
+		return
+	}
+	if errors.Is(err, services.ErrBankInactive) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "BANK_INACTIVE"})
+		return
+	}
+	if errors.Is(err, services.ErrBankNotFound) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "BANK_NOT_FOUND"})
+		return
+	}
 	if guest && strings.Contains(strings.ToLower(err.Error()), "no está disponible") {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El lote ya no está disponible", "code": "LOT_UNAVAILABLE"})
 		return
 	}
 	writeIdentityDocumentError(c, err)
+}
+
+// writeContractBankError maps a bank registry rejection to a 400.
+func writeContractBankError(c *gin.Context, err error) {
+	code := "BANK_INVALID"
+	switch {
+	case errors.Is(err, services.ErrBankRequired):
+		code = "BANK_REQUIRED"
+	case errors.Is(err, services.ErrBankInactive):
+		code = "BANK_INACTIVE"
+	case errors.Is(err, services.ErrBankNotFound):
+		code = "BANK_NOT_FOUND"
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": code})
 }
 
 // collectContractUploads reads the files of a contract creation request and
@@ -722,6 +749,7 @@ type UpdateContractRequest struct {
 	ReserveAmount    *float64 `json:"reserve_amount"`
 	DownPayment      *float64 `json:"down_payment"`
 	MaxPaymentDate   *string  `json:"max_payment_date"` // YYYY-MM-DD; for bank/cash
+	BankID           *uint    `json:"bank_id"`
 	BankName         *string  `json:"bank_name"`
 	BankCreditStatus *string  `json:"bank_credit_status"`
 	Note             *string  `json:"note"`
@@ -738,6 +766,7 @@ func hasNestedContractFields(req UpdateContractRequest) bool {
 		req.ReserveAmount != nil ||
 		req.DownPayment != nil ||
 		req.MaxPaymentDate != nil ||
+		req.BankID != nil ||
 		req.BankName != nil ||
 		req.BankCreditStatus != nil
 }
@@ -890,7 +919,18 @@ func (h *ContractHandler) Update(c *gin.Context) {
 	}
 
 	if strings.EqualFold(contract.FinancingType, models.FinancingTypeBank) {
-		if req.BankName != nil {
+		if req.BankID != nil {
+			bank, err := h.contractService.ResolveActiveBank(c.Request.Context(), *req.BankID)
+			if err != nil {
+				writeContractBankError(c, err)
+				return
+			}
+			name := bank.Name
+			contract.BankID = &bank.ID
+			contract.BankName = &name
+		} else if req.BankName != nil && contract.BankID == nil {
+			// Legacy contracts keep their free-text bank until they move to
+			// the registry.
 			trimmed := strings.TrimSpace(*req.BankName)
 			if trimmed == "" {
 				contract.BankName = nil
@@ -1379,21 +1419,23 @@ func parseMaxPaymentDate(financingType, raw string) (*time.Time, error) {
 	return &parsed, nil
 }
 
-// parseBankCreditDetails normalizes the optional bank fields reported by the
+// parseBankDetails normalizes the optional bank fields reported by the
 // customer. Bank fields only apply to bank financing; other modalities get
-// nulls so no meaningless data is stored.
-func parseBankCreditDetails(financingType, bankName, creditStatus string) (*string, *string, error) {
+// nulls so no meaningless data is stored. The name is derived from the registry
+// by the service, so only the id and the credit status are parsed here.
+func parseBankDetails(financingType, rawBankID, creditStatus string) (*uint, *string, error) {
 	if financingType != models.FinancingTypeBank {
 		return nil, nil, nil
 	}
 
-	name := strings.TrimSpace(bankName)
-	var namePtr *string
-	if name != "" {
-		if len([]rune(name)) > maxBankNameLength {
-			return nil, nil, errors.New("el nombre del banco no puede superar los 120 caracteres")
+	var bankID *uint
+	if raw := strings.TrimSpace(rawBankID); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || parsed == 0 {
+			return nil, nil, errors.New("bank_id inválido")
 		}
-		namePtr = &name
+		value := uint(parsed)
+		bankID = &value
 	}
 
 	normalized, ok := models.NormalizeBankCreditStatus(creditStatus)
@@ -1404,7 +1446,7 @@ func parseBankCreditDetails(financingType, bankName, creditStatus string) (*stri
 	if normalized != "" {
 		statusPtr = &normalized
 	}
-	return namePtr, statusPtr, nil
+	return bankID, statusPtr, nil
 }
 
 type adjustConditionsRequest struct {

@@ -18,7 +18,8 @@ func (r *stubGeneralSettingsRepository) Get(ctx context.Context) (*models.Genera
 	if r.row == nil {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return r.row, nil
+	stored := *r.row
+	return &stored, nil
 }
 
 func (r *stubGeneralSettingsRepository) Upsert(ctx context.Context, settings *models.GeneralSettings) error {
@@ -330,6 +331,11 @@ func TestValidatePolicyFields(t *testing.T) {
 		{"bank window too long", func(s *models.GeneralSettings) { s.BankPaymentDueMonths = 101 }, ErrInvalidPaymentWindow},
 		{"cash months above the ceiling", func(s *models.GeneralSettings) { s.CashPaymentDueMonths = 101 }, ErrInvalidCashPaymentWindow},
 		{"cash months below one", func(s *models.GeneralSettings) { s.CashPaymentDueMonths = 0 }, ErrInvalidCashPaymentWindow},
+		{"negative reservation target", func(s *models.GeneralSettings) { s.ReservationTargetAmount = -1 }, ErrInvalidReservationTarget},
+		{"zero reservation target is allowed", func(s *models.GeneralSettings) { s.ReservationTargetAmount = 0 }, nil},
+		{"negative financing markup", func(s *models.GeneralSettings) { s.DirectFinancingMarkupPercent = -1 }, ErrInvalidFinancingMarkup},
+		{"zero financing markup is allowed", func(s *models.GeneralSettings) { s.DirectFinancingMarkupPercent = 0 }, nil},
+		{"financing markup above one hundred", func(s *models.GeneralSettings) { s.DirectFinancingMarkupPercent = 101 }, ErrInvalidFinancingMarkup},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -411,6 +417,65 @@ func TestSettingsMergeKeepsUnsentFields(t *testing.T) {
 	}
 	if settings.TermsContentES == nil || strings.Contains(*settings.TermsContentES, "Términos") == false {
 		t.Errorf("terms content was erased: %v", settings.TermsContentES)
+	}
+}
+
+func TestFinancingPolicyDefaultsAndPartialUpdate(t *testing.T) {
+	previous := models.SettingsPolicySnapshot()
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+
+	repo := &stubGeneralSettingsRepository{}
+	service := NewGeneralSettingsService(repo, nil)
+
+	settings, err := service.Get(context.Background())
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if settings.ReservationTargetAmount != models.DefaultReservationTargetAmount {
+		t.Errorf("reservation target = %v, want %v", settings.ReservationTargetAmount, models.DefaultReservationTargetAmount)
+	}
+	if settings.DirectFinancingMarkupPercent != models.DefaultDirectFinancingMarkupPercent {
+		t.Errorf("markup = %v, want %v", settings.DirectFinancingMarkupPercent, models.DefaultDirectFinancingMarkupPercent)
+	}
+
+	// Saving only the markup keeps every other stored value.
+	markup := 15.0
+	updated, err := service.Update(context.Background(), 1, &models.GeneralSettingsPatch{
+		DirectFinancingMarkupPercent: &markup,
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.DirectFinancingMarkupPercent != 15 {
+		t.Errorf("markup = %v, want 15", updated.DirectFinancingMarkupPercent)
+	}
+	if updated.ReservationTargetAmount != models.DefaultReservationTargetAmount {
+		t.Errorf("reservation target was erased: %v", updated.ReservationTargetAmount)
+	}
+	if policy := models.SettingsPolicySnapshot(); policy.DirectFinancingMarkupPercent != 15 {
+		t.Errorf("policy markup = %v, want 15", policy.DirectFinancingMarkupPercent)
+	}
+
+	// Invalid values are rejected without changing the row.
+	before := *repo.row
+	invalidTarget := -1.0
+	if _, err := service.Update(context.Background(), 1, &models.GeneralSettingsPatch{
+		ReservationTargetAmount: &invalidTarget,
+	}); !errors.Is(err, ErrInvalidReservationTarget) {
+		t.Fatalf("error = %v, want %v", err, ErrInvalidReservationTarget)
+	}
+	if repo.row.ReservationTargetAmount != before.ReservationTargetAmount {
+		t.Errorf("stored target changed after a rejected update")
+	}
+
+	invalidMarkup := 101.0
+	if _, err := service.Update(context.Background(), 1, &models.GeneralSettingsPatch{
+		DirectFinancingMarkupPercent: &invalidMarkup,
+	}); !errors.Is(err, ErrInvalidFinancingMarkup) {
+		t.Fatalf("error = %v, want %v", err, ErrInvalidFinancingMarkup)
+	}
+	if repo.row.DirectFinancingMarkupPercent != before.DirectFinancingMarkupPercent {
+		t.Errorf("stored markup changed after a rejected update")
 	}
 }
 

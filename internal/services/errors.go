@@ -29,6 +29,7 @@ var (
 	ErrNoActiveSellers          = errors.New("no hay vendedores activos")
 	ErrScoreOverrideInvalid     = errors.New("puntaje o motivo inválido")
 
+	ErrInvalidProjectMarkup             = errors.New("el recargo de financiamiento directo del proyecto debe estar entre 0 y 100")
 	ErrInvalidCommissionRate            = errors.New("la tasa de comisión debe estar entre 0 y 100")
 	ErrInvalidCommissionRules           = errors.New("reglas de comisión inválidas")
 	ErrCommissionExceptionMissing       = errors.New("excepción de comisión no encontrada")

@@ -255,8 +255,8 @@ func TestRebuildUnpaidRoundingAndShapes(t *testing.T) {
 		sum += row.Amount
 	}
 	assert.InDelta(t, 200000.0, sum, 0.001)
-	assert.InDelta(t, 16666.67, rows[1].Amount, 0.001)
-	assert.InDelta(t, 16666.63, rows[12].Amount, 0.001, "the last installment absorbs the cents remainder")
+	assert.InDelta(t, 16700, rows[1].Amount, 0.001, "regular installments are rounded to the nearest 100")
+	assert.InDelta(t, 16300, rows[12].Amount, 0.001, "the last installment absorbs the remainder")
 
 	maxDate := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	bank := &models.Contract{ID: 1, FinancingType: models.FinancingTypeBank, Amount: &amount, DownPayment: &down, ReserveAmount: &reserve, PaymentTerm: 6, MaxPaymentDate: &maxDate}

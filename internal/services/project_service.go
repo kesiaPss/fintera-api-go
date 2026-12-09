@@ -55,11 +55,29 @@ func (s *ProjectService) List(ctx context.Context, query *repository.ListQuery) 
 	return s.repo.List(ctx, query)
 }
 
+// validateProjectMarkup keeps the per-project direct-financing markup inside
+// the 0–100 range the admin form accepts.
+func validateProjectMarkup(value float64) error {
+	if value < 0 || value > models.MaxSettingsPercent {
+		return ErrInvalidProjectMarkup
+	}
+	return nil
+}
+
 func (s *ProjectService) Create(ctx context.Context, project *models.Project, actorID uint) error {
 	// Projects are always born as drafts. Publishing is an explicit admin
 	// action through SetProjectPublished, so neither the request payload nor
 	// the CSV import can publish a new project by accident.
 	project.IsPublished = false
+
+	// A new project snapshots the deployment's direct-financing markup. An
+	// explicit value (including 0) wins; an omitted one copies the policy.
+	if !project.DirectFinancingMarkupProvided {
+		project.DirectFinancingMarkupPercent = models.SettingsPolicySnapshot().DirectFinancingMarkupPercent
+	}
+	if err := validateProjectMarkup(project.DirectFinancingMarkupPercent); err != nil {
+		return err
+	}
 
 	// Auto-generate GUID if not provided
 	if project.GUID == "" {
@@ -110,6 +128,15 @@ func (s *ProjectService) Update(ctx context.Context, project *models.Project, ac
 	// normal project update never unpublishes the project.
 	project.IsPublished = existing.IsPublished
 	project.IsActive = existing.IsActive
+
+	// The markup is edited deliberately: an omitted field keeps the stored
+	// snapshot instead of resetting it to the deployment default.
+	if !project.DirectFinancingMarkupProvided {
+		project.DirectFinancingMarkupPercent = existing.DirectFinancingMarkupPercent
+	}
+	if err := validateProjectMarkup(project.DirectFinancingMarkupPercent); err != nil {
+		return err
+	}
 
 	// An omitted unit means "keep the current one"; normalize aliases so the
 	// stored value is always one of m2, ft2 or vara2.

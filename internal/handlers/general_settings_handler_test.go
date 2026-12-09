@@ -270,6 +270,12 @@ func TestGeneralSettingsResponseExposesPolicyAndCapabilityFlag(t *testing.T) {
 	if settings.ReservationMinPercent != 50 {
 		t.Errorf("reservation min percent = %v, want 50", settings.ReservationMinPercent)
 	}
+	if settings.ReservationTargetAmount != 100000 {
+		t.Errorf("reservation target = %v, want 100000", settings.ReservationTargetAmount)
+	}
+	if settings.DirectFinancingMarkupPercent != 10 {
+		t.Errorf("direct markup = %v, want 10", settings.DirectFinancingMarkupPercent)
+	}
 }
 
 func TestGeneralSettingsPricingKeysRoundTripAndReject(t *testing.T) {
@@ -286,7 +292,9 @@ func TestGeneralSettingsPricingKeysRoundTripAndReject(t *testing.T) {
 			"down_payment_max_percent": 75,
 			"payment_term_min": 6,
 			"payment_term_max": 48,
-			"reservation_min_percent": 40
+			"reservation_min_percent": 40,
+			"reservation_target_amount": 150000,
+			"direct_financing_markup_percent": 15
 		}
 	}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -309,8 +317,17 @@ func TestGeneralSettingsPricingKeysRoundTripAndReject(t *testing.T) {
 	if settings.ReservationMinPercent != 40 {
 		t.Errorf("reservation min percent = %v, want 40", settings.ReservationMinPercent)
 	}
+	if settings.ReservationTargetAmount != 150000 {
+		t.Errorf("reservation target = %v, want 150000", settings.ReservationTargetAmount)
+	}
+	if settings.DirectFinancingMarkupPercent != 15 {
+		t.Errorf("direct markup = %v, want 15", settings.DirectFinancingMarkupPercent)
+	}
 
 	invalid := []string{
+		`{"settings": {"reservation_target_amount": -1}}`,
+		`{"settings": {"direct_financing_markup_percent": -1}}`,
+		`{"settings": {"direct_financing_markup_percent": 101}}`,
 		`{"settings": {"down_payment_min_percent": 90, "down_payment_max_percent": 80}}`,
 		`{"settings": {"down_payment_min_percent": 0}}`,
 		`{"settings": {"down_payment_default_percent": 5}}`,

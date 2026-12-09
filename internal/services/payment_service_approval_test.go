@@ -153,7 +153,7 @@ func TestPaymentService_UpdateReceiptClearsRejectionReason(t *testing.T) {
 			*p.DocumentPath == "receipts/2026/11/new.pdf"
 	})).Return(nil)
 
-	err := service.UpdateReceipt(ctx, 5, "receipts/2026/11/new.pdf", PaymentReceiptDetails{}, 0)
+	err := service.UpdateReceipt(ctx, 5, "receipts/2026/11/new.pdf", PaymentReceiptDetails{BankName: "Banco del Pacífico"}, 0)
 
 	assert.NoError(t, err)
 	paymentRepo.AssertExpectations(t)
@@ -190,6 +190,7 @@ func TestPaymentService_UpdateReceiptStoresCollectionDetails(t *testing.T) {
 		PaymentMethod:       models.PaymentMethodTransfer,
 		PaymentDate:         &paymentDate,
 		Note:                "Pago parcial",
+		BankName:            "Banco del Pacífico",
 	}, 0)
 
 	assert.NoError(t, err)
