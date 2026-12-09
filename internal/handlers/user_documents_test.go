@@ -117,7 +117,7 @@ func (m *mockDocContractRepo) MarkCommissionPaid(context.Context, uint, uint, fl
 	return 0, nil, nil
 }
 
-func (m *mockDocContractRepo) GetStats(context.Context, uint) (*repository.ContractStats, error) {
+func (m *mockDocContractRepo) GetStats(context.Context, uint, string) (*repository.ContractStats, error) {
 	return &repository.ContractStats{}, nil
 }
 

@@ -27,16 +27,18 @@ import (
 // contractRepoStub is a configurable in-memory ContractRepository for handler
 // tests. It records writes so the tests can assert what the service persisted.
 type contractRepoStub struct {
-	byID     *models.Contract
-	byGUID   *models.Contract
-	err      error
-	list     []models.Contract
-	total    int64
-	stats    *repository.ContractStats
-	updated  []*models.Contract
-	deleted  []uint
-	pending  []models.Contract
-	awaiting []models.Contract
+	byID              *models.Contract
+	byGUID            *models.Contract
+	err               error
+	list              []models.Contract
+	total             int64
+	stats             *repository.ContractStats
+	lastQuery         *repository.ContractQuery
+	lastFinancingType string
+	updated           []*models.Contract
+	deleted           []uint
+	pending           []models.Contract
+	awaiting          []models.Contract
 }
 
 type commissionPayoutRepoStub struct {
@@ -106,7 +108,8 @@ func (s *contractRepoStub) Delete(_ context.Context, id uint) error {
 	return s.err
 }
 
-func (s *contractRepoStub) List(_ context.Context, _ *repository.ContractQuery) ([]models.Contract, int64, error) {
+func (s *contractRepoStub) List(_ context.Context, query *repository.ContractQuery) ([]models.Contract, int64, error) {
+	s.lastQuery = query
 	return s.list, s.total, s.err
 }
 
@@ -142,7 +145,8 @@ func (s *contractRepoStub) MarkCommissionPaid(_ context.Context, _ uint, _ uint,
 	return amount, nil, s.err
 }
 
-func (s *contractRepoStub) GetStats(context.Context, uint) (*repository.ContractStats, error) {
+func (s *contractRepoStub) GetStats(_ context.Context, _ uint, financingType string) (*repository.ContractStats, error) {
+	s.lastFinancingType = financingType
 	return s.stats, s.err
 }
 
@@ -1020,6 +1024,18 @@ func TestContractHandler_IndexStatsLedger(t *testing.T) {
 		assert.Equal(t, int64(2), stats.Pending)
 	})
 
+	t.Run("stats financing filter", func(t *testing.T) {
+		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+		contractRepo.stats = &repository.ContractStats{Total: 3}
+
+		c, w := contractTestContext(http.MethodGet, "", nil, 1, "admin")
+		c.Request = httptest.NewRequest(http.MethodGet, "/contracts/stats?financing_type=Cash", nil)
+		handler.GetStats(c)
+
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, models.FinancingTypeCash, contractRepo.lastFinancingType)
+	})
+
 	t.Run("ledger", func(t *testing.T) {
 		handler, contractRepo, _, ledgerRepo, _, _ := newContractHandlerForTest(t)
 		contractRepo.byID = &models.Contract{ID: 7}
@@ -1048,6 +1064,40 @@ func TestContractHandler_IndexStatsLedger(t *testing.T) {
 		handler.Ledger(c)
 
 		assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	})
+}
+
+// The list forwards the financing filters to the repository. An unknown
+// financing type is ignored so a bad query never returns an empty page.
+func TestContractHandler_IndexFinancingFilters(t *testing.T) {
+	newListRequest := func(target string) (*gin.Context, *httptest.ResponseRecorder) {
+		c, w := contractTestContext(http.MethodGet, "", nil, 1, "admin")
+		c.Request = httptest.NewRequest(http.MethodGet, target, nil)
+		return c, w
+	}
+
+	t.Run("financing type and bank name", func(t *testing.T) {
+		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+
+		c, w := newListRequest("/contracts?financing_type=Bank&bank_name=Atl%C3%A1ntida")
+		handler.Index(c)
+
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		if assert.NotNil(t, contractRepo.lastQuery) {
+			assert.Equal(t, models.FinancingTypeBank, contractRepo.lastQuery.Filters["financing_type"])
+			assert.Equal(t, "Atlántida", contractRepo.lastQuery.Filters["bank_name"])
+		}
+	})
+
+	t.Run("unknown financing type is ignored", func(t *testing.T) {
+		handler, contractRepo, _, _, _, _ := newContractHandlerForTest(t)
+
+		c, _ := newListRequest("/contracts?financing_type=lottery")
+		handler.Index(c)
+
+		if assert.NotNil(t, contractRepo.lastQuery) {
+			assert.NotContains(t, contractRepo.lastQuery.Filters, "financing_type")
+		}
 	})
 }
 

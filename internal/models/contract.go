@@ -83,6 +83,22 @@ const (
 	FinancingTypeCash   = "cash"
 )
 
+// NormalizeFinancingType trims and lowercases a financing type and reports
+// whether it is one of the supported modalities. An empty value is valid and
+// means "no filter".
+func NormalizeFinancingType(value string) (string, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	switch normalized {
+	case "",
+		FinancingTypeDirect,
+		FinancingTypeBank,
+		FinancingTypeCash:
+		return normalized, true
+	default:
+		return "", false
+	}
+}
+
 // Bank credit status constants. They describe where the customer's loan
 // application stands at reservation time.
 const (
