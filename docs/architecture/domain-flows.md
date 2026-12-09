@@ -62,6 +62,14 @@ endpoint, never as a side effect of creating a contract.
 7. Enqueue notification + approval email asynchronously.
 8. Write an audit log entry.
 
+`POST .../contracts/:contract_id/approve` accepts an optional body with
+`lot_price`, `down_payment_percent`, `reserve_amount` and `payment_term`.
+`ContractService.ApproveWithConditions` applies those values to the pending
+contract, rejects a reservation change with `RESERVATION_LOCKED` (`409`) when the
+reservation payment is already `paid`/`submitted`, validates the result with
+`ValidateContractPricing`, and then runs the same approval flow, so the schedule
+and commission use the negotiated values. An empty body keeps the direct path.
+
 ### Reject (`ContractService.Reject`)
 
 - FSM `reject`, store `rejection_reason`.
@@ -196,6 +204,33 @@ Used by `POST .../capital_repayment` (admin). It:
 
 `ContractService.ApplyPrepayment` implements a simpler ledger-only prepayment
 that also closes the contract at balance `>= 0`.
+
+### Adjust conditions (`ContractService.AdjustConditions`)
+
+Used by `PATCH /contracts/:guid/conditions` (admin/collaborator) to record a
+price or prima negotiated **after** approval. It runs in one transaction with a
+row lock (`FindByGUIDWithDetailsForUpdate`) and:
+
+1. Requires an `approved` or `signed` contract; any other state is rejected.
+2. Rejects with `409 PAYMENTS_IN_REVIEW` if any payment is `submitted`, so a
+   receipt awaiting review is never discarded.
+3. Computes `prima = lot_price × down_payment_percent / 100` and re-runs
+   `ValidateContractPricing`, so the prima window and the reservation share use
+   the same error codes as creation.
+4. Stores the negotiated price, prima, reservation and term and writes one
+   `adjustment` ledger entry for `oldAmount − newAmount` (negative adds debt),
+   then recomputes the balance cache from the ledger.
+5. Regenerates only the unpaid schedule rows (`RebuildUnpaid`): paid rows and
+   the reservation row survive; an unpaid reservation follows the new amount
+   (and is removed at zero). The unpaid installments amortize
+   `financed − paid installments` over `term − paid installments`, keep the
+   first unpaid due date and cents rounding (last row absorbs the remainder);
+   bank/cash keep the single balance at `max_payment_date`.
+6. Writes an `ADJUST_CONDITIONS` audit entry with the old/new price, prima,
+   reservation and term and the regenerated row count. A save with no changes
+   writes nothing.
+
+The lot's listed price is not changed: the negotiated price is contract-specific.
 
 ### Reservation release
 

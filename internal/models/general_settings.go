@@ -36,11 +36,14 @@ const (
 	// Financing limits. A reservation is an advance on the down payment, so its
 	// minimum is a share of the prima; the prima itself is bounded as a share of
 	// the lot price.
-	DefaultDownPaymentMinPercent = 20
-	DefaultDownPaymentMaxPercent = 80
-	DefaultPaymentTermMin        = 3
-	DefaultPaymentTermMax        = 24
-	DefaultReservationMinPercent = 50
+	DefaultDownPaymentMinPercent = 10
+	// DefaultDownPaymentDefaultPercent seeds the reservation form: direct
+	// financing starts at half the lot price and is negotiable inside the range.
+	DefaultDownPaymentDefaultPercent = 50
+	DefaultDownPaymentMaxPercent     = 80
+	DefaultPaymentTermMin            = 3
+	DefaultPaymentTermMax            = 24
+	DefaultReservationMinPercent     = 50
 )
 
 // MaxSettingsPercent is the upper bound of every percent-valued policy field.
@@ -53,7 +56,8 @@ type GeneralSettings struct {
 	SupportEmail                      string     `gorm:"column:support_email;size:160" json:"support_email"`
 	ReservationHoldHours              int        `gorm:"column:reservation_hold_hours;not null;default:48" json:"reservation_hold_hours"`
 	ReservationMinAmount              float64    `gorm:"column:reservation_min_amount;type:numeric(12,2);not null;default:5000" json:"reservation_min_amount"`
-	DownPaymentMinPercent             float64    `gorm:"column:down_payment_min_percent;type:numeric(5,2);not null;default:20" json:"down_payment_min_percent"`
+	DownPaymentMinPercent             float64    `gorm:"column:down_payment_min_percent;type:numeric(5,2);not null;default:10" json:"down_payment_min_percent"`
+	DownPaymentDefaultPercent         float64    `gorm:"column:down_payment_default_percent;type:numeric(5,2);not null;default:50" json:"down_payment_default_percent"`
 	DownPaymentMaxPercent             float64    `gorm:"column:down_payment_max_percent;type:numeric(5,2);not null;default:80" json:"down_payment_max_percent"`
 	PaymentTermMin                    int        `gorm:"column:payment_term_min;not null;default:3" json:"payment_term_min"`
 	PaymentTermMax                    int        `gorm:"column:payment_term_max;not null;default:24" json:"payment_term_max"`
@@ -91,6 +95,7 @@ type GeneralSettingsPatch struct {
 	ReservationHoldHours              *int       `json:"reservation_hold_hours"`
 	ReservationMinAmount              *float64   `json:"reservation_min_amount"`
 	DownPaymentMinPercent             *float64   `json:"down_payment_min_percent"`
+	DownPaymentDefaultPercent         *float64   `json:"down_payment_default_percent"`
 	DownPaymentMaxPercent             *float64   `json:"down_payment_max_percent"`
 	PaymentTermMin                    *int       `json:"payment_term_min"`
 	PaymentTermMax                    *int       `json:"payment_term_max"`
@@ -134,6 +139,9 @@ func (p *GeneralSettingsPatch) Apply(settings *GeneralSettings) {
 	}
 	if p.DownPaymentMinPercent != nil {
 		settings.DownPaymentMinPercent = *p.DownPaymentMinPercent
+	}
+	if p.DownPaymentDefaultPercent != nil {
+		settings.DownPaymentDefaultPercent = *p.DownPaymentDefaultPercent
 	}
 	if p.DownPaymentMaxPercent != nil {
 		settings.DownPaymentMaxPercent = *p.DownPaymentMaxPercent
@@ -239,6 +247,7 @@ func DefaultGeneralSettings() *GeneralSettings {
 		ReservationHoldHours:              DefaultReservationHoldHours,
 		ReservationMinAmount:              DefaultReservationMinAmount,
 		DownPaymentMinPercent:             DefaultDownPaymentMinPercent,
+		DownPaymentDefaultPercent:         DefaultDownPaymentDefaultPercent,
 		DownPaymentMaxPercent:             DefaultDownPaymentMaxPercent,
 		PaymentTermMin:                    DefaultPaymentTermMin,
 		PaymentTermMax:                    DefaultPaymentTermMax,
@@ -276,6 +285,7 @@ type GeneralSettingsResponse struct {
 	BankPaymentDueMonths              int     `json:"bank_payment_due_months"`
 	CashPaymentDueMonths              int     `json:"cash_payment_due_months"`
 	DownPaymentMinPercent             float64 `json:"down_payment_min_percent"`
+	DownPaymentDefaultPercent         float64 `json:"down_payment_default_percent"`
 	DownPaymentMaxPercent             float64 `json:"down_payment_max_percent"`
 	PaymentTermMin                    int     `json:"payment_term_min"`
 	PaymentTermMax                    int     `json:"payment_term_max"`
@@ -319,6 +329,7 @@ func (s *GeneralSettings) ToResponse() GeneralSettingsResponse {
 		BankPaymentDueMonths:              positive(s.BankPaymentDueMonths, DefaultBankPaymentDueMonths),
 		CashPaymentDueMonths:              positive(s.CashPaymentDueMonths, DefaultCashPaymentDueMonths),
 		DownPaymentMinPercent:             percentOrDefault(s.DownPaymentMinPercent, DefaultDownPaymentMinPercent),
+		DownPaymentDefaultPercent:         primaDefaultPercent(s.DownPaymentDefaultPercent, percentOrDefault(s.DownPaymentMinPercent, DefaultDownPaymentMinPercent), percentOrDefault(s.DownPaymentMaxPercent, DefaultDownPaymentMaxPercent)),
 		DownPaymentMaxPercent:             percentOrDefault(s.DownPaymentMaxPercent, DefaultDownPaymentMaxPercent),
 		PaymentTermMin:                    positive(s.PaymentTermMin, DefaultPaymentTermMin),
 		PaymentTermMax:                    positive(s.PaymentTermMax, DefaultPaymentTermMax),
@@ -369,6 +380,20 @@ func percentOrDefault(value, fallback float64) float64 {
 	return value
 }
 
+// primaDefaultPercent resolves the stored default prima into the configured
+// window. A row predating the column falls back to 50 clamped into the range,
+// so an older payload can never seed a prima outside the admin's bounds.
+func primaDefaultPercent(value, min, max float64) float64 {
+	resolved := percentOrDefault(value, DefaultDownPaymentDefaultPercent)
+	if min > 0 && resolved < min {
+		resolved = min
+	}
+	if max > 0 && resolved > max {
+		resolved = max
+	}
+	return resolved
+}
+
 // ToPolicy converts the settings row into the process-wide policy snapshot.
 func (s *GeneralSettings) ToPolicy() SettingsPolicy {
 	return SettingsPolicy{
@@ -380,6 +405,7 @@ func (s *GeneralSettings) ToPolicy() SettingsPolicy {
 		BankPaymentDueMonths:              positive(s.BankPaymentDueMonths, DefaultBankPaymentDueMonths),
 		CashPaymentDueMonths:              positive(s.CashPaymentDueMonths, DefaultCashPaymentDueMonths),
 		DownPaymentMinPercent:             percentOrDefault(s.DownPaymentMinPercent, DefaultDownPaymentMinPercent),
+		DownPaymentDefaultPercent:         primaDefaultPercent(s.DownPaymentDefaultPercent, percentOrDefault(s.DownPaymentMinPercent, DefaultDownPaymentMinPercent), percentOrDefault(s.DownPaymentMaxPercent, DefaultDownPaymentMaxPercent)),
 		DownPaymentMaxPercent:             percentOrDefault(s.DownPaymentMaxPercent, DefaultDownPaymentMaxPercent),
 		PaymentTermMin:                    positive(s.PaymentTermMin, DefaultPaymentTermMin),
 		PaymentTermMax:                    positive(s.PaymentTermMax, DefaultPaymentTermMax),
@@ -424,6 +450,7 @@ type SettingsPolicy struct {
 	BankPaymentDueMonths              int
 	CashPaymentDueMonths              int
 	DownPaymentMinPercent             float64
+	DownPaymentDefaultPercent         float64
 	DownPaymentMaxPercent             float64
 	PaymentTermMin                    int
 	PaymentTermMax                    int
@@ -546,6 +573,7 @@ func defaultSettingsPolicy() SettingsPolicy {
 		DownPaymentDueDays:                DefaultDownPaymentDueDays,
 		DownPaymentDueDaysWithReservation: DefaultDownPaymentDueDaysWithReservation,
 		DownPaymentMinPercent:             DefaultDownPaymentMinPercent,
+		DownPaymentDefaultPercent:         DefaultDownPaymentDefaultPercent,
 		DownPaymentMaxPercent:             DefaultDownPaymentMaxPercent,
 		PaymentTermMin:                    DefaultPaymentTermMin,
 		PaymentTermMax:                    DefaultPaymentTermMax,

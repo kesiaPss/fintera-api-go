@@ -1413,6 +1413,85 @@ const docTemplate = `{
                 }
             }
         },
+        "/contracts/{guid}/conditions": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Recalculate the negotiated lot price and prima of an approved or signed contract and regenerate only its unpaid schedule rows (Admin). Paid rows and the reservation are preserved; the change is audited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contracts"
+                ],
+                "summary": "Adjust Contract Conditions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Contract GUID",
+                        "name": "guid",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Negotiated price, prima, reservation and term",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.adjustConditionsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/contracts/{guid}/identity_documents": {
             "get": {
                 "security": [
@@ -4175,54 +4254,6 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "type": "string"
                             }
-                        }
-                    }
-                }
-            }
-        },
-        "/projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/approve": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Approve a pending contract (Admin)// @Tags Contracts",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "summary": "Approve Contract",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Contract ID",
-                        "name": "contract_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Project ID",
-                        "name": "project_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Lot ID",
-                        "name": "lot_id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/models.ContractResponse"
                         }
                     }
                 }
@@ -8259,6 +8290,23 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.adjustConditionsRequest": {
+            "type": "object",
+            "properties": {
+                "down_payment_percent": {
+                    "type": "number"
+                },
+                "lot_price": {
+                    "type": "number"
+                },
+                "payment_term": {
+                    "type": "integer"
+                },
+                "reserve_amount": {
+                    "type": "number"
+                }
+            }
+        },
         "handlers.brandingUpdateRequest": {
             "type": "object",
             "properties": {
@@ -8299,6 +8347,9 @@ const docTemplate = `{
                 },
                 "default_locale": {
                     "type": "string"
+                },
+                "down_payment_default_percent": {
+                    "type": "number"
                 },
                 "down_payment_due_days": {
                     "type": "integer"

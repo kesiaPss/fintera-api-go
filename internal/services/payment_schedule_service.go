@@ -321,3 +321,109 @@ func ResolveBankPaymentDate(contract *models.Contract, now time.Time) bool {
 	contract.MaxPaymentDate = &provisional
 	return true
 }
+
+// roundCents keeps money at two decimals so a regenerated plan sums exactly to
+// the financed amount instead of drifting by float noise.
+func roundCents(value float64) float64 {
+	return math.Round(value*100) / 100
+}
+
+// RebuildUnpaidOptions carries how much of the plan is already settled.
+type RebuildUnpaidOptions struct {
+	// PaidInstallments / PaidInstallmentsAmount describe the installments that
+	// are already paid; the regenerated ones amortize the remainder.
+	PaidInstallments       int
+	PaidInstallmentsAmount float64
+	// SkipPrimaBalance avoids reissuing a prima row that was already paid.
+	SkipPrimaBalance bool
+	// BankRemaining overrides the balance payment for bank/cash contracts after
+	// subtracting what was already paid.
+	BankRemaining *float64
+}
+
+// RebuildUnpaid reissues the unpaid part of a plan after a negotiated change.
+// The caller keeps the paid rows and the reservation row; they never appear
+// here. anchor is the first unpaid due date the old plan had; a zero anchor
+// falls back to the policy window from the business calendar. Direct
+// installments amortize the remaining financed amount over the remaining term
+// and start one month after the anchor, with the last one absorbing the cents
+// remainder; bank and cash keep their single balance payment.
+func (s *PaymentScheduleService) RebuildUnpaid(contract *models.Contract, anchor time.Time, opts RebuildUnpaidOptions) ([]models.Payment, error) {
+	if contract == nil || contract.Amount == nil || contract.DownPayment == nil || contract.ReserveAmount == nil {
+		return nil, fmt.Errorf("contract amounts are required")
+	}
+	policy := models.SettingsPolicySnapshot()
+	now := models.BusinessNow()
+	if anchor.IsZero() {
+		days := policy.DownPaymentDueDays
+		if *contract.ReserveAmount > 0 {
+			days = policy.DownPaymentDueDaysWithReservation
+		}
+		anchor = now.AddDate(0, 0, days)
+	}
+
+	var payments []models.Payment
+	primaBalance := *contract.DownPayment - *contract.ReserveAmount
+	if !opts.SkipPrimaBalance && primaBalance > 0 {
+		payments = append(payments, models.Payment{
+			ContractID:  contract.ID,
+			Amount:      primaBalance,
+			DueDate:     anchor,
+			Status:      models.PaymentStatusPending,
+			PaymentType: models.PaymentTypeDownPayment,
+			Description: stringPtr("Pago Inicial"),
+		})
+	}
+
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
+		remaining := *contract.Amount - *contract.ReserveAmount
+		if *contract.DownPayment > 0 {
+			remaining = *contract.Amount - *contract.DownPayment
+		}
+		if opts.BankRemaining != nil {
+			remaining = *opts.BankRemaining
+		}
+		dueMax := now.AddDate(0, policy.CashPaymentDueMonths, 0)
+		if ft == models.FinancingTypeBank {
+			dueMax = ProvisionalBankDate(now)
+		}
+		if contract.MaxPaymentDate != nil {
+			dueMax = time.Date(contract.MaxPaymentDate.Year(), contract.MaxPaymentDate.Month(), contract.MaxPaymentDate.Day(), 0, 0, 0, 0, time.UTC)
+		}
+		if remaining > 0 {
+			payments = append(payments, models.Payment{
+				ContractID:  contract.ID,
+				Amount:      roundCents(remaining),
+				DueDate:     dueMax,
+				Status:      models.PaymentStatusPending,
+				PaymentType: models.PaymentTypeFull,
+				Description: stringPtr("Saldo restante"),
+			})
+		}
+		return payments, nil
+	}
+
+	financed := *contract.Amount - *contract.DownPayment - opts.PaidInstallmentsAmount
+	term := contract.PaymentTerm - opts.PaidInstallments
+	if financed > 0 && term > 0 {
+		base := roundCents(financed / float64(term))
+		for i := 0; i < term; i++ {
+			amount := base
+			if i == term-1 {
+				amount = roundCents(financed - base*float64(term-1))
+			}
+			payments = append(payments, models.Payment{
+				ContractID:  contract.ID,
+				Amount:      amount,
+				DueDate:     anchor.AddDate(0, i+1, 0),
+				Status:      models.PaymentStatusPending,
+				PaymentType: models.PaymentTypeInstallment,
+				Description: stringPtr(fmt.Sprintf("Cuota %d de %d", opts.PaidInstallments+i+1, contract.PaymentTerm)),
+			})
+		}
+	} else if financed > 0 {
+		return nil, fmt.Errorf("el plazo debe ser mayor que las cuotas ya pagadas")
+	}
+	return payments, nil
+}

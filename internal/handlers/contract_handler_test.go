@@ -706,7 +706,7 @@ func TestContractHandler_Update(t *testing.T) {
 	}{
 		{"reserve above the prima", `{"reserve_amount":40000}`, "RESERVE_ABOVE_DOWN_PAYMENT"},
 		{"reserve below the prima percent", `{"reserve_amount":10000}`, "RESERVE_BELOW_MINIMUM_PERCENT"},
-		{"prima below the minimum percent", `{"down_payment":10000}`, "DOWN_PAYMENT_BELOW_MINIMUM"},
+		{"prima below the minimum percent", `{"down_payment":5000}`, "DOWN_PAYMENT_BELOW_MINIMUM"},
 		{"prima above the maximum percent", `{"down_payment":95000}`, "DOWN_PAYMENT_ABOVE_MAXIMUM"},
 		{"term above the maximum", `{"payment_term":30}`, "PAYMENT_TERM_OUT_OF_RANGE"},
 	}

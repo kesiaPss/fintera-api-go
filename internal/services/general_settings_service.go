@@ -28,6 +28,7 @@ var (
 	ErrInvalidPaymentWindow      = errors.New("las ventanas de vencimiento deben estar entre 1 y 365 días y en orden creciente")
 	ErrInvalidCashPaymentWindow  = errors.New("el vencimiento del pago de contado debe estar entre 1 y 100 meses")
 	ErrInvalidPercentRange       = errors.New("los porcentajes de pago inicial deben cumplir 0 < mínimo < máximo ≤ 100")
+	ErrInvalidDownPaymentDefault = errors.New("la prima inicial por defecto debe estar entre el mínimo y el máximo configurados")
 	ErrInvalidReservationPercent = errors.New("el porcentaje mínimo de reserva debe estar entre 0 y 100")
 	ErrInvalidPaymentTermRange   = errors.New("el rango de plazo debe cumplir 1 ≤ mínimo ≤ máximo ≤ 360 meses")
 	ErrInvalidReminderDays       = errors.New("la anticipación del recordatorio debe estar entre 0 y 30 días")
@@ -233,6 +234,9 @@ func applySettingsDefaults(settings *models.GeneralSettings) {
 	if settings.UpcomingReminderDays < 0 {
 		settings.UpcomingReminderDays = models.DefaultUpcomingReminderDays
 	}
+	if settings.DownPaymentDefaultPercent <= 0 || settings.DownPaymentDefaultPercent > models.MaxSettingsPercent {
+		settings.DownPaymentDefaultPercent = models.DefaultDownPaymentDefaultPercent
+	}
 }
 
 func validateGeneralSettings(settings *models.GeneralSettings) error {
@@ -275,6 +279,11 @@ func validateGeneralSettings(settings *models.GeneralSettings) error {
 		settings.DownPaymentMaxPercent <= 0 || settings.DownPaymentMaxPercent > models.MaxSettingsPercent ||
 		settings.DownPaymentMinPercent >= settings.DownPaymentMaxPercent {
 		return ErrInvalidPercentRange
+	}
+	if settings.DownPaymentDefaultPercent <= 0 || settings.DownPaymentDefaultPercent > models.MaxSettingsPercent ||
+		settings.DownPaymentDefaultPercent < settings.DownPaymentMinPercent ||
+		settings.DownPaymentDefaultPercent > settings.DownPaymentMaxPercent {
+		return ErrInvalidDownPaymentDefault
 	}
 	if settings.ReservationMinPercent <= 0 || settings.ReservationMinPercent > models.MaxSettingsPercent {
 		return ErrInvalidReservationPercent

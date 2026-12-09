@@ -403,6 +403,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 				adminCollaborator.GET("/contracts/:guid/assignments", h.Contract.Assignments)
 				adminCollaborator.POST("/contracts/:guid/assignments", h.Contract.Reassign)
 				adminCollaborator.POST("/contracts/:guid/reminder", h.Contract.SendReminder)
+				adminCollaborator.PATCH("/contracts/:guid/conditions", h.Contract.AdjustConditions)
 				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/capital_repayment", h.Contract.CapitalRepayment)
 
 				// Payment approval/rejection/undo (admin and collaborator)

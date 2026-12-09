@@ -280,9 +280,13 @@ Singleton row (`id = 1`) with the deployment-wide customer settings:
 - `down_payment_due_days_with_reservation` — down-payment due window when the
   contract carries a reservation amount, default `21` (1–365).
 - `down_payment_min_percent` / `down_payment_max_percent` — admissible prima
-  window as a percentage of the lot price, defaults `20` / `80`
+  window as a percentage of the lot price, defaults `10` / `80`
   (`0 < min < max ≤ 100`). Enforced on direct contract creation and
   schedule-changing patches.
+- `down_payment_default_percent` — prima the reservation form opens with,
+  default `50` (half the lot price), always clamped into
+  `[down_payment_min_percent, down_payment_max_percent]`. Negotiable per
+  contract, including after approval via `PATCH /contracts/:guid/conditions`.
 - `reservation_min_percent` — minimum reservation as a percentage of the
   prima, default `50` (0–100). The reservation is an advance applied to the
   prima, so it can never exceed it.
@@ -366,6 +370,7 @@ with golang-migrate:
 | 000052 | `lots.guid` and `contracts.guid` default to `gen_random_uuid()::text` (matches `projects.guid`) |
 | 000053 | `payments.declared_amount`, `payments.payment_method`, `payments.collection_note` (seller collection details) |
 | 000054 | `general_settings.require_identity_document` and `require_tax_document` (document requirements) |
+| 000059 | `general_settings.down_payment_default_percent` (default 50, clamped into the stored range); lowers a stored `down_payment_min_percent` of 20 to the new reference 10 |
 
 Applied migrations are immutable. Add a new numbered pair instead of editing
 history.
