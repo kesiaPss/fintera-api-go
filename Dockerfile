@@ -29,9 +29,13 @@ RUN apk --no-cache add \
     curl \
     postgresql-client
 
-# Install golang-migrate
-RUN curl -L https://github.com/golang-migrate/migrate/releases/download/v4.20.1/migrate.linux-amd64.tar.gz | tar xvz && \
-    mv migrate /usr/local/bin/
+# Install golang-migrate: pinned version, HTTPS-only (TLS >= 1.2, no protocol
+# downgrade on redirects), verified against the release's published SHA256.
+RUN curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/migrate.tar.gz \
+      https://github.com/golang-migrate/migrate/releases/download/v4.20.1/migrate.linux-amd64.tar.gz && \
+    echo "b1e13121d4178b7804a9fb29dca62d57b732390f7e5ae33f2cd65e9b192e1bd4  /tmp/migrate.tar.gz" | sha256sum -c - && \
+    tar -C /tmp -xzf /tmp/migrate.tar.gz && \
+    mv /tmp/migrate /usr/local/bin/
 
 WORKDIR /root/
 
