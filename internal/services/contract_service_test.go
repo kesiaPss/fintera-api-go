@@ -46,6 +46,13 @@ func (m *mockContractRepo) FindByIDWithDetailsForUpdate(ctx context.Context, id 
 	return m.FindByIDWithDetails(ctx, id)
 }
 
+// LockByID is a no-op in unit tests: focused tests run the service without a
+// transaction runner, so the locking branch never calls it, and the locked
+// transaction paths are covered by the live-database tests.
+func (m *mockContractRepo) LockByID(ctx context.Context, id uint) error {
+	return nil
+}
+
 func (m *mockContractRepo) FindByGUIDWithDetails(ctx context.Context, guid string) (*models.Contract, error) {
 	args := m.Called(ctx, guid)
 	if args.Get(0) == nil {
@@ -94,6 +101,16 @@ func (m *mockContractRepo) CreateWithIdentityDocuments(ctx context.Context, cont
 
 func (m *mockContractRepo) Update(ctx context.Context, contract *models.Contract) error {
 	args := m.Called(ctx, contract)
+	return args.Error(0)
+}
+
+func (m *mockContractRepo) UpdateBalance(ctx context.Context, id uint, balance float64) error {
+	args := m.Called(ctx, id, balance)
+	return args.Error(0)
+}
+
+func (m *mockContractRepo) UpdateClose(ctx context.Context, id uint, closedAt time.Time) error {
+	args := m.Called(ctx, id, closedAt)
 	return args.Error(0)
 }
 
@@ -307,6 +324,18 @@ func (m *mockPaymentRepo) FindByID(ctx context.Context, id uint) (*models.Paymen
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*models.Payment), args.Error(1)
+}
+
+// FindByIDForUpdate delegates to FindByID so tests that stub the plain read
+// keep working; the real locking behavior is exercised by the live-database
+// concurrency tests.
+func (m *mockPaymentRepo) FindByIDForUpdate(ctx context.Context, id uint) (*models.Payment, error) {
+	return m.FindByID(ctx, id)
+}
+
+// LockPendingIDs reports every candidate as still pending in unit tests.
+func (m *mockPaymentRepo) LockPendingIDs(ctx context.Context, ids []uint) ([]uint, error) {
+	return ids, nil
 }
 
 func (m *mockPaymentRepo) FindByContract(ctx context.Context, contractID uint) ([]models.Payment, error) {
@@ -1459,7 +1488,7 @@ func TestContractService_Close_RejectsOutstandingBalance(t *testing.T) {
 	_, err := service.Close(ctx, 1)
 
 	assert.ErrorContains(t, err, "outstanding balance")
-	contractRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+	contractRepo.AssertNotCalled(t, "UpdateClose", mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestContractService_Close_RejectsInvalidState(t *testing.T) {
@@ -1474,7 +1503,7 @@ func TestContractService_Close_RejectsInvalidState(t *testing.T) {
 	_, err := service.Close(ctx, 1)
 
 	assert.ErrorContains(t, err, "cannot close contract")
-	contractRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+	contractRepo.AssertNotCalled(t, "UpdateClose", mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestContractService_Close_Success(t *testing.T) {
@@ -1486,9 +1515,7 @@ func TestContractService_Close_Success(t *testing.T) {
 	contract := &models.Contract{ID: 1, LotID: 1, Status: models.ContractStatusApproved, Balance: &balance, ApplicantUserID: 2}
 	contractRepo.On("FindByIDWithDetails", ctx, uint(1)).Return(contract, nil)
 	ledgerRepo.On("CalculateBalance", ctx, uint(1)).Return(0.0, nil)
-	contractRepo.On("Update", ctx, mock.MatchedBy(func(c *models.Contract) bool {
-		return c.Status == models.ContractStatusClosed && !c.Active && c.ClosedAt != nil
-	})).Return(nil)
+	contractRepo.On("UpdateClose", ctx, uint(1), mock.AnythingOfType("time.Time")).Return(nil)
 	lotRepo.On("FindByID", ctx, uint(1)).Return(&models.Lot{ID: 1, Status: models.LotStatusFinanced}, nil)
 	lotRepo.On("Update", ctx, mock.MatchedBy(func(l *models.Lot) bool {
 		return l.Status == models.LotStatusFullyPaid
@@ -1632,14 +1659,12 @@ func TestContractService_CapitalRepayment_AutoClosesSettledContract(t *testing.T
 	paymentRepo.On("FindByContract", ctx, uint(7)).Return([]models.Payment{}, nil)
 
 	closed := make(chan struct{}, 1)
-	contractRepo.On("Update", mock.Anything, mock.AnythingOfType("*models.Contract")).
+	contractRepo.On("Update", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil).Maybe()
+	contractRepo.On("UpdateClose", mock.Anything, uint(7), mock.AnythingOfType("time.Time")).
 		Run(func(args mock.Arguments) {
-			c := args.Get(1).(*models.Contract)
-			if c.Status == models.ContractStatusClosed {
-				select {
-				case closed <- struct{}{}:
-				default:
-				}
+			select {
+			case closed <- struct{}{}:
+			default:
 			}
 		}).
 		Return(nil).
@@ -1705,6 +1730,53 @@ func TestContractService_ReleaseUnpaidReservations(t *testing.T) {
 	contractRepo.AssertExpectations(t)
 	lotRepo.AssertExpectations(t)
 	paymentRepo.AssertExpectations(t)
+}
+
+// TestContractService_ReleaseUnpaidReservationsContinuesAfterFailure is
+// harden-payment-concurrency task 2.3: a failing cancellation of one
+// reservation must not stop the release of the others.
+func TestContractService_ReleaseUnpaidReservationsContinuesAfterFailure(t *testing.T) {
+	ctx := context.Background()
+	service, contractRepo, lotRepo, _, paymentRepo, _, mockSQL := newContractServiceForActions(t)
+	mockSQL.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+	mockSQL.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(2))
+
+	stale := []models.Contract{
+		{ID: 11, LotID: 11, Status: models.ContractStatusSubmitted, ApplicantUserID: 2},
+		{ID: 12, LotID: 12, Status: models.ContractStatusSubmitted, ApplicantUserID: 2},
+		{ID: 13, LotID: 13, Status: models.ContractStatusSubmitted, ApplicantUserID: 2},
+	}
+	contractRepo.On("FindPendingReservations", ctx, mock.AnythingOfType("int")).Return(stale, nil)
+	for i := range stale {
+		c := stale[i]
+		contractRepo.On("FindByIDWithDetails", ctx, c.ID).Return(&c, nil)
+		if c.ID == 12 {
+			// The middle cancellation fails.
+			contractRepo.On("Update", mock.Anything, &c).Return(errors.New("boom"))
+			continue
+		}
+		contractRepo.On("Update", mock.Anything, mock.MatchedBy(func(got *models.Contract) bool {
+			return got.ID == c.ID && got.Status == models.ContractStatusCancelled
+		})).Return(nil)
+		paymentRepo.On("UpdateStatusByContract", ctx, c.ID,
+			[]string{models.PaymentStatusPending, models.PaymentStatusSubmitted},
+			models.PaymentStatusCancelled).Return(nil)
+		contractRepo.On("FindActiveByLot", ctx, c.LotID).Return(nil, gorm.ErrRecordNotFound)
+		lotRepo.On("FindByID", ctx, c.LotID).Return(&models.Lot{ID: c.LotID, Status: models.LotStatusReserved}, nil)
+		lotRepo.On("Update", ctx, mock.MatchedBy(func(l *models.Lot) bool {
+			return l.ID == c.LotID && l.Status == models.LotStatusAvailable
+		})).Return(nil)
+	}
+
+	err := service.ReleaseUnpaidReservations(ctx)
+
+	assert.NoError(t, err)
+	// Contracts 11 and 13 completed; 12 was attempted and its failure did not
+	// abort the loop.
+	for _, id := range []uint{11, 12, 13} {
+		contractRepo.AssertCalled(t, "FindByIDWithDetails", ctx, id)
+	}
+	paymentRepo.AssertNumberOfCalls(t, "UpdateStatusByContract", 2)
 }
 
 func TestContractService_MarkCommissionPaid(t *testing.T) {

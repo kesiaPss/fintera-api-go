@@ -129,6 +129,38 @@ func TestPaymentService_ValidateReceiptUpload(t *testing.T) {
 		ledgerRepo.AssertNotCalled(t, "CalculateBalance", ctx, uint(7))
 	})
 
+	t.Run("rejects a cancelled payment", func(t *testing.T) {
+		ledgerRepo := new(mockLedgerRepo)
+		service := &PaymentService{ledgerRepo: ledgerRepo}
+		payment := &models.Payment{
+			ID:         1,
+			ContractID: 7,
+			Status:     models.PaymentStatusCancelled,
+			Contract:   models.Contract{ID: 7, Status: models.ContractStatusApproved},
+		}
+
+		err := service.ValidateReceiptUpload(ctx, payment)
+
+		assert.ErrorContains(t, err, "ya no admite comprobante")
+		ledgerRepo.AssertNotCalled(t, "CalculateBalance", ctx, uint(7))
+	})
+
+	t.Run("rejects a cancelled contract", func(t *testing.T) {
+		ledgerRepo := new(mockLedgerRepo)
+		service := &PaymentService{ledgerRepo: ledgerRepo}
+		payment := &models.Payment{
+			ID:         1,
+			ContractID: 7,
+			Status:     models.PaymentStatusPending,
+			Contract:   models.Contract{ID: 7, Status: models.ContractStatusCancelled},
+		}
+
+		err := service.ValidateReceiptUpload(ctx, payment)
+
+		assert.ErrorContains(t, err, "cancelado")
+		ledgerRepo.AssertNotCalled(t, "CalculateBalance", ctx, uint(7))
+	})
+
 	t.Run("rejects an approved contract without outstanding balance", func(t *testing.T) {
 		ledgerRepo := new(mockLedgerRepo)
 		service := &PaymentService{ledgerRepo: ledgerRepo}

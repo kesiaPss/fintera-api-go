@@ -12,6 +12,8 @@ Production requirements:
 - `JWT_SECRET` (startup fails without it in production)
 - `STORAGE_PATH` pointing at a persistent volume
 - `ALLOWED_ORIGINS` restricted to trusted frontend origins
+- `TRUSTED_PROXIES` set to the platform proxy range (otherwise public
+  rate-limit buckets collapse to the proxy address for all clients)
 - `RESEND_API_KEY` and `FROM_EMAIL` if email is enabled
 - `ROLLBAR_TOKEN` if error tracking is enabled
 
@@ -152,15 +154,27 @@ binding). Profile pictures are dimension-checked before decoding (max 4096 px
 per side, 16M pixels total) so a compressed pixel bomb cannot expand into
 hundreds of MB of bitmap memory.
 
+Public routes are rate-limited per client (see `api-and-auth.md`). Set
+`TRUSTED_PROXIES` (comma-separated CIDRs or addresses of the proxies in front
+of the API, e.g. the Railway edge range) so `ClientIP()` resolves the real
+client from `X-Forwarded-For`. With the variable unset, no proxy is trusted:
+the TCP peer is the client identity, which is safe from header spoofing but
+means every client behind the same proxy shares one rate-limit bucket. An
+invalid value logs an error at startup and falls back to trusting nothing.
+
 ## Background jobs
 
 Recurring jobs run inside each API process. Consequences:
 
 - Restarting an instance stops scheduled work until it starts again
   (`ScheduleEveryImmediate` runs each job once at startup).
-- Running multiple replicas runs each job multiple times. Jobs that send email
-  rely on `overdue_reminder_sent_at` / `upcoming_reminder_sent_at` to avoid
-  duplicates, but other jobs are not globally coordinated.
+- Running multiple replicas no longer runs each job multiple times: every
+  scheduled tick and the startup backfill first acquire a PostgreSQL advisory
+  lock keyed by job name (`AdvisoryLocker` in
+  `internal/jobs/advisory_lock.go`). The replica that loses logs
+  `Scheduled job skipped: another instance holds the lock` (info) and waits for
+  the next tick. The lock is released when the job returns (success or failure)
+  and dies with the connection, so a crashed replica cannot strand a job.
 - Long-running jobs compete with request workers only via goroutines; there is
   no separate job process.
 
@@ -256,7 +270,8 @@ operation.
 
 ### Known hardening gaps
 
-- No rate limiting or login throttling.
+- Public-route rate limits exist, but authenticated routes and login still
+  have no limiter or login throttling.
 - Refresh tokens are stored as plain random strings.
 - File contents are validated by MIME header, not magic bytes.
 - `/uploads` is publicly served without authentication.

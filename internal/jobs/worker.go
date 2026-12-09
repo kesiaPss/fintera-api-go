@@ -29,6 +29,9 @@ type Worker struct {
 	statsMu       sync.RWMutex
 	mu            sync.RWMutex
 	closed        bool
+	// locker serializes scheduled jobs across replicas. When nil, jobs run on
+	// every replica (single-instance and test setups).
+	locker JobLocker
 }
 
 // WorkerStats holds statistics about the worker
@@ -67,6 +70,34 @@ func NewWorker(numWorkers int) *Worker {
 	}
 
 	return w
+}
+
+// SetJobLocker wires a locker (e.g. jobs.NewAdvisoryLocker) that makes every
+// scheduled tick run on at most one replica. It is a setter to preserve the
+// existing constructor used by tests.
+func (w *Worker) SetJobLocker(locker JobLocker) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.locker = locker
+}
+
+// WithJobLock runs fn while holding the named lock. It returns nil without
+// running fn when the lock is held elsewhere, logging the skip. With no locker
+// configured it simply runs fn.
+func (w *Worker) WithJobLock(name string, fn func() error) error {
+	w.mu.RLock()
+	locker := w.locker
+	w.mu.RUnlock()
+	if locker == nil {
+		return fn()
+	}
+	release, acquired := locker.TryLock(w.stopCtx, name)
+	if !acquired {
+		logger.Info("Scheduled job skipped: another instance holds the lock", "job", name)
+		return nil
+	}
+	defer release()
+	return fn()
 }
 
 // Enqueue adds a job to be processed by the worker pool
@@ -233,15 +264,23 @@ func durationMs(start time.Time) float64 {
 }
 
 func (w *Worker) runScheduledJob(name string, job Job) {
-	w.trackJobStart()
-	start := time.Now()
-	if err := w.execute(job); err != nil {
-		logger.Error("Scheduled job failed", "job", name, "durationMs", durationMs(start), "error", err)
-		w.trackJobFailure()
-	} else {
-		logger.Debug("Scheduled job completed", "job", name, "durationMs", durationMs(start))
+	// One replica runs each tick: WithJobLock skips the run when another
+	// instance already holds the advisory lock for this job name.
+	err := w.WithJobLock(name, func() error {
+		w.trackJobStart()
+		start := time.Now()
+		if err := w.execute(job); err != nil {
+			logger.Error("Scheduled job failed", "job", name, "durationMs", durationMs(start), "error", err)
+			w.trackJobFailure()
+		} else {
+			logger.Debug("Scheduled job completed", "job", name, "durationMs", durationMs(start))
+		}
+		w.trackJobEnd()
+		return nil
+	})
+	if err != nil {
+		logger.Error("Scheduled job lock failed", "job", name, "error", err)
 	}
-	w.trackJobEnd()
 }
 
 // ScheduleAt runs a job once at a specific time

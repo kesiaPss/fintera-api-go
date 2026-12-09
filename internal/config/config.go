@@ -45,6 +45,14 @@ type Config struct {
 	// CORS
 	AllowedOrigins []string
 
+	// TrustedProxies lists the proxy CIDRs/addresses in front of the API
+	// (comma-separated TRUSTED_PROXIES). Gin derives ClientIP() from
+	// X-Forwarded-For only for peers in this list; when empty, the TCP peer is
+	// the client identity, so per-IP rate limits cannot be spoofed by forged
+	// headers. Deployments behind a proxy (e.g. Railway) must set it, or every
+	// client shares the proxy's bucket.
+	TrustedProxies []string
+
 	// General
 	AppURL    string
 	PortalURL string
@@ -84,6 +92,7 @@ func Load() (*Config, error) {
 		MaxJSONBodyBytes:             getEnvAsInt64("MAX_JSON_BODY_BYTES", 2097152), // 2 MiB
 		WorkerCount:                  getEnvAsInt("WORKER_COUNT", 5),
 		AllowedOrigins:               getEnvAsSlice("ALLOWED_ORIGINS", []string{"*"}),
+		TrustedProxies:               getEnvAsList("TRUSTED_PROXIES"),
 		AppURL:                       getEnv("APP_URL", "https://fintera.securexapp.com"),
 		PortalURL:                    getEnv("PORTAL_URL", "https://portal.fintera.app"),
 		ResendAPIKey:                 getEnv("RESEND_API_KEY", ""),
@@ -169,4 +178,25 @@ func getEnvAsSlice(key string, defaultValue []string) []string {
 		return defaultValue
 	}
 	return strings.Split(valueStr, ",")
+}
+
+// getEnvAsList reads an environment variable as a comma-separated list,
+// trimming each entry and dropping empty ones. An unset or empty variable
+// yields nil.
+func getEnvAsList(key string) []string {
+	valueStr := getEnv(key, "")
+	if valueStr == "" {
+		return nil
+	}
+	parts := strings.Split(valueStr, ",")
+	list := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			list = append(list, trimmed)
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	return list
 }

@@ -18,7 +18,7 @@ func TestLoad(t *testing.T) {
 	// List of environment variables used by the config package
 	envVars := []string{
 		"PORT", "ENVIRONMENT", "DATABASE_URL", "JWT_SECRET", "JWT_EXPIRATION_HOURS",
-		"STORAGE_PATH", "WORKER_COUNT", "ALLOWED_ORIGINS", "APP_URL",
+		"STORAGE_PATH", "WORKER_COUNT", "ALLOWED_ORIGINS", "TRUSTED_PROXIES", "APP_URL",
 		"RESEND_API_KEY", "FROM_EMAIL", "ENABLE_EMAIL_NOTIFICATIONS",
 		"ROLLBAR_TOKEN", "ROLLBAR_ENVIRONMENT", "ROLLBAR_CODE_VERSION", "ROLLBAR_SERVER_ROOT",
 		"DEFAULT_EMAIL", "DEFAULT_PASSWORD",
@@ -323,6 +323,34 @@ func TestHelpers(t *testing.T) {
 		expected := []string{"x", "y", "z"}
 		if val := getEnvAsSlice(key, defaultSlice); !reflect.DeepEqual(val, expected) {
 			t.Errorf("expected %v, got %v", expected, val)
+		}
+	})
+}
+
+func TestLoadTrustedProxies(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+
+	t.Run("unset yields no trusted proxies", func(t *testing.T) {
+		t.Setenv("TRUSTED_PROXIES", "")
+		unsetenv(t, "TRUSTED_PROXIES")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.TrustedProxies != nil {
+			t.Errorf("expected nil TrustedProxies, got %v", cfg.TrustedProxies)
+		}
+	})
+
+	t.Run("parses, trims and drops empty entries", func(t *testing.T) {
+		t.Setenv("TRUSTED_PROXIES", " 10.0.0.0/8, 192.168.0.0/16 ,, ")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := []string{"10.0.0.0/8", "192.168.0.0/16"}
+		if !reflect.DeepEqual(cfg.TrustedProxies, expected) {
+			t.Errorf("expected TrustedProxies %v, got %v", expected, cfg.TrustedProxies)
 		}
 	})
 }
