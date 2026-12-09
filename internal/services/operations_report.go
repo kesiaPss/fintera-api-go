@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/sjperalta/fintera-api/internal/models"
 )
@@ -110,7 +109,7 @@ func operationsLedgerSection(totals []models.LedgerTypeTotal) ReportSection {
 // activity, sales by financing type, collections and effectiveness, signed
 // ledger movements, portfolio balance and lot distribution.
 func (s *ReportExportService) BuildOperationsReport(ctx context.Context, filters ReportExportFilters) (*ReportDocument, error) {
-	generatedAt := time.Now()
+	generatedAt := models.BusinessNow()
 	periodLabel, periodKey := reportPeriodLabel(filters.StartDate, filters.EndDate, generatedAt)
 	sellerID := operationsSellerScope(filters)
 

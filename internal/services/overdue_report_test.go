@@ -475,3 +475,21 @@ func TestBuildOverdueReportPropagatesRepositoryError(t *testing.T) {
 	assert.Nil(t, doc)
 	assert.Equal(t, 1, repo.calls)
 }
+
+func TestBuildOverdueReportUsesDeploymentTimeZone(t *testing.T) {
+	previous := models.SettingsPolicySnapshot()
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+	policy := previous
+	policy.Timezone = "America/Tegucigalpa"
+	models.SetSettingsPolicy(policy)
+
+	doc := overdueTestDocument(t, nil, ReportExportFilters{})
+
+	wantZone := models.DeploymentLocation()
+	if doc.GeneratedAt.Location() != wantZone {
+		t.Fatalf("GeneratedAt location = %v, want %v", doc.GeneratedAt.Location(), wantZone)
+	}
+	if got := doc.GeneratedAt.Format("2006-01"); got != doc.PeriodKey {
+		t.Errorf("generated month = %q, want period key %q", got, doc.PeriodKey)
+	}
+}

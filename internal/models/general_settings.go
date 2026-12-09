@@ -492,6 +492,14 @@ func DateOnlyPtr(value *time.Time) *string {
 	return &formatted
 }
 
+// FormatInDeployment renders an instant in the deployment's time zone using
+// the given layout. Stored timestamps carry an instant, not a wall clock, so
+// content shown to users (emails, reports) must localize them first: the
+// process may run in UTC while the business runs in Honduras.
+func FormatInDeployment(t time.Time, layout string) string {
+	return t.In(DeploymentLocation()).Format(layout)
+}
+
 // StartOfBusinessDay returns midnight of the business-calendar date of a true
 // instant (e.g. time.Now() or BusinessNow()).
 func StartOfBusinessDay(t time.Time) time.Time {
