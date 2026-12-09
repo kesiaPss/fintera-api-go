@@ -61,10 +61,10 @@ Implementation notes (2026-12-09):
 ## 5. Rate-limit identity and cleanup
 
 - [x] 5.1 `TRUSTED_PROXIES` added to `internal/config` (comma-separated, optional, trimmed/empties dropped) with default/override/trim tests.
-- [x] 5.2 `setupRouter` calls `router.SetTrustedProxies(cfg.TrustedProxies)`; invalid values log an error and fall back to no trusted proxies.
-- [x] 5.3 Middleware tests: `TestRateLimit_SpoofedForwardedHeaderFromUntrustedPeer` and `TestRateLimit_TrustedProxyUsesForwardedIdentity`.
+- [x] 5.2 `setupRouter` calls `router.SetTrustedProxies(cfg.TrustedProxies)` and passes the same list to every `RateLimit` call; invalid values log an error and fall back to no trusted proxies.
+- [x] 5.3 Middleware tests: `TestRateLimit_SpoofedForwardedHeaderFromUntrustedPeer`, `TestRateLimit_SpoofedRealIPFromUntrustedPeer`, `TestRateLimit_TrustedProxyUsesForwardedIdentity` (XFF fallback), `TestRateLimit_TrustedProxyPrefersRealIP`, `TestRateLimit_TrustedProxyInvalidRealIPFallsBack`, plus `parseForwardedIP`/`isTrustedPeer` unit tests.
 - [x] 5.4 The sweep moved to a janitor ticker (`rateLimiter.purge`); `TestRateLimit_SweepRunsOffTheRequestPath` asserts 12k entries are not scanned during a request.
-- [x] 5.5 Documented in `docs/guides/operations.md` (production requirements + request limits), `docs/architecture/api-and-auth.md` (rate-limit paragraph + corrected "no rate limiting" gaps), `docs/guides/development.md` (env table), `.env.example`.
+- [x] 5.5 Documented in `docs/guides/operations.md` (production requirements + request limits, including the `X-Real-IP` precedence and the Railway `0.0.0.0/0,::/0` guidance), `docs/architecture/api-and-auth.md` (rate-limit paragraph + corrected "no rate limiting" gaps), `docs/guides/development.md` (env table), `.env.example`.
 
 ## 6. Verification
 

@@ -79,15 +79,26 @@ analytics refresh, for example) remain unlocked only if explicitly marked; the
 default is locked.
 
 ### D5. Trusted proxies from configuration, with a safe default
-Add `TRUSTED_PROXIES` (comma-separated CIDRs, optional). `router.SetTrustedProxies`
-is called from it. When unset, Gin trusts no proxy and `ClientIP()` returns the
-TCP peer.
+Add `TRUSTED_PROXIES` (comma-separated CIDRs or addresses, optional).
+`router.SetTrustedProxies` is called from it, and the same list is passed to
+the limiter. When unset, the engine trusts no proxy and the limiter ignores
+every forwarding header: the TCP peer is the identity.
 
-**Risk**: on Railway the peer is the platform's proxy, so without configuration
-every client shares one bucket. Deployment must set `TRUSTED_PROXIES` to the
-platform range before this ships; the operations guide will say so, and the
-design task list includes a staging check that two clients from different
-addresses are counted separately.
+For a request whose peer is trusted, the limiter prefers `X-Real-IP` and falls
+back to gin's `X-Forwarded-For` resolution. Railway's public edge overwrites
+both headers on every forwarded request and recommends `X-Real-IP` for
+client-IP rate limiting, but it does not publish a stable proxy CIDR. The
+practical configuration for a service reachable only through that edge is
+`TRUSTED_PROXIES=0.0.0.0/0,::/0`: external clients still cannot forge the
+headers, and per-client limits work. Private networking
+(`*.railway.internal`) and TCP proxies bypass the edge and can set their own
+headers, so environments where other services can reach the port must use a
+known proxy range or leave the variable unset (accepting shared buckets).
+
+**Risk**: without configuration every client behind the proxy shares one
+bucket. Deployment must set the variable before rollout; the operations guide
+documents the Railway value and the private-network caveat, and the staging
+check verifies two clients from different addresses are counted separately.
 
 ### D6. Rate-limit sweep on a ticker
 Move the sweep out of the request path into a goroutine started by

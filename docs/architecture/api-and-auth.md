@@ -704,10 +704,12 @@ promoted to a person-level document.
   reservation creation and reservation access resend allow 5/hour, and public
   receipt upload allows 10/minute. Responses carry
   `X-RateLimit-Limit/-Remaining/-Reset` and `Retry-After` on `429`. The limiter
-  is process-local; the client identity comes from `ClientIP()`, which only
-  honors `X-Forwarded-For` for peers listed in `TRUSTED_PROXIES` (empty by
-  default, so the TCP peer is authoritative; deployments behind a proxy must
-  set it or all clients share one bucket).
+  is process-local. Its key is resolved only from forwarding headers when the
+  TCP peer is listed in `TRUSTED_PROXIES`: a trusted peer's `X-Real-IP` (the
+  header Railway's edge overwrites and recommends) wins, then gin's
+  `X-Forwarded-For` resolution, then the peer. With the variable unset the
+  peer is authoritative, so clients cannot spoof the key; behind a proxy this
+  means shared buckets unless the proxy range is configured.
 - Contract creation uses `multipart/form-data` with a JSON `contract` field,
   optional JSON `user` field, the applicant's `identity_document` (DNI) and
   `rtn_document` files, and optional `documents[N]` attachments. The two typed

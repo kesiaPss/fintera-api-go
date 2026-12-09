@@ -235,6 +235,13 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 		_ = router.SetTrustedProxies(nil)
 	}
 
+	// rateLimit keeps the limiter's client-identity trust list in sync with the
+	// engine's. Behind a trusted proxy the limiter prefers X-Real-IP (the
+	// header Railway's edge overwrites); otherwise the TCP peer is the key.
+	rateLimit := func(limit int, window time.Duration) gin.HandlerFunc {
+		return middleware.RateLimit(limit, window, cfg.TrustedProxies...)
+	}
+
 	// Cap multipart buffering at 8 MiB in memory; larger file parts spill to
 	// temporary files on disk. This applies to handlers that read uploads
 	// through Gin's c.FormFile/c.MultipartForm; handlers that call
@@ -260,7 +267,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 
 	// Public seller referral links: resolve, record the visit and redirect with
 	// the signed 30-day attribution. 60 requests per minute per IP.
-	router.GET("/r/:guid", middleware.RateLimit(60, time.Minute), h.Referral.Redirect)
+	router.GET("/r/:guid", rateLimit(60, time.Minute), h.Referral.Redirect)
 
 	// API v1 routes
 	v1 := router.Group("/api/v1")
@@ -305,7 +312,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 
 		// Public customer portal catalog (no auth; 60 req/min per IP)
 		public := v1.Group("/public")
-		public.Use(middleware.RateLimit(60, time.Minute))
+		public.Use(rateLimit(60, time.Minute))
 		{
 			public.GET("/projects", h.Public.ListProjects)
 			// The plan preview the portals show while the buyer tunes the plan.
@@ -322,7 +329,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 			// Guest reservation creation is tighter: 5 per IP per hour.
 			public.POST("/projects/:guid/lots/:lot_guid/contracts",
 				middleware.OptionalAuth(cfg.JWTSecret),
-				middleware.RateLimit(5, time.Hour),
+				rateLimit(5, time.Hour),
 				h.Contract.CreateGuest,
 			)
 
@@ -333,13 +340,13 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 			// The wizard uploads the reservation voucher before the guest has
 			// a session; only pending reservation payments are accepted.
 			public.POST("/payments/:payment_id/upload_receipt",
-				middleware.RateLimit(10, time.Minute),
+				rateLimit(10, time.Minute),
 				h.Payment.UploadPublicReservationReceipt,
 			)
 
 			// Resend the account setup email for a guest reservation.
 			public.POST("/reservations/:guid/resend-access",
-				middleware.RateLimit(5, time.Hour),
+				rateLimit(5, time.Hour),
 				h.Contract.ResendGuestAccess,
 			)
 		}

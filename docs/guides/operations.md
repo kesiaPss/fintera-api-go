@@ -12,8 +12,10 @@ Production requirements:
 - `JWT_SECRET` (startup fails without it in production)
 - `STORAGE_PATH` pointing at a persistent volume
 - `ALLOWED_ORIGINS` restricted to trusted frontend origins
-- `TRUSTED_PROXIES` set to the platform proxy range (otherwise public
-  rate-limit buckets collapse to the proxy address for all clients)
+- `TRUSTED_PROXIES` set to the proxy range in front of the API. On Railway
+  (no stable proxy CIDR published) use `0.0.0.0/0,::/0` when the service is
+  only reachable through the public edge; otherwise clients share one
+  rate-limit bucket
 - `RESEND_API_KEY` and `FROM_EMAIL` if email is enabled
 - `ROLLBAR_TOKEN` if error tracking is enabled
 
@@ -154,12 +156,23 @@ binding). Profile pictures are dimension-checked before decoding (max 4096 px
 per side, 16M pixels total) so a compressed pixel bomb cannot expand into
 hundreds of MB of bitmap memory.
 
-Public routes are rate-limited per client (see `api-and-auth.md`). Set
-`TRUSTED_PROXIES` (comma-separated CIDRs or addresses of the proxies in front
-of the API, e.g. the Railway edge range) so `ClientIP()` resolves the real
-client from `X-Forwarded-For`. With the variable unset, no proxy is trusted:
-the TCP peer is the client identity, which is safe from header spoofing but
-means every client behind the same proxy shares one rate-limit bucket. An
+Public routes are rate-limited per client (see `api-and-auth.md`). The limiter
+identifies a client in this order: for a request whose TCP peer is in
+`TRUSTED_PROXIES`, the platform's `X-Real-IP` header (validated as an IP), then
+gin's `X-Forwarded-For` resolution, then the socket peer. With the variable
+unset, every forwarding header is ignored and the TCP peer is the identity —
+safe from header spoofing, but behind a proxy every client shares one bucket.
+
+Railway's public edge overwrites `X-Real-IP` and `X-Forwarded-For` on every
+forwarded request and recommends `X-Real-IP` for client-IP rate limiting. It
+does **not** publish a stable proxy CIDR. For a service that is only reachable
+through Railway's public edge (no other service in the same environment can
+reach its port over private networking and no TCP proxy is exposed), set
+`TRUSTED_PROXIES=0.0.0.0/0,::/0`: external clients still cannot forge the
+headers, and per-client limits work. If another service shares the environment
+and can reach the API privately, those requests are not sanitized by the edge,
+so trust-all lets them choose their identity — put your own proxy with a known
+range in front, or leave the variable unset and accept shared buckets. An
 invalid value logs an error at startup and falls back to trusting nothing.
 
 ## Background jobs

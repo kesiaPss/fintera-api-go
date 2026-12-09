@@ -86,7 +86,7 @@ Source: `internal/config/config.go`.
 | `IDENTITY_DOCUMENTS_REQUIRED` | `false` | When `true`, a contract cannot be created unless its applicant has a DNI and an RTN on file. Keep it `false` until both frontends send the new fields |
 | `MAX_JSON_BODY_BYTES` | `2097152` | Max JSON request body in bytes (multipart uploads exempt) |
 | `WORKER_COUNT` | `5` | Background worker consumers |
-| `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` may define the client IP for rate limits. Unset = no proxy trusted (peer IP is the identity); deployments behind a proxy must set it or all clients share one rate-limit bucket |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs/addresses in front of the API. For a request from one of them the rate limiter prefers `X-Real-IP` (then `X-Forwarded-For`) as the client identity; unset means forwarding headers are ignored and the TCP peer is the key. Railway: use `0.0.0.0/0,::/0` when the service is only reachable through its public edge |
 | `ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
 | `APP_URL` | `https://fintera.securexapp.com` | Used in internal/admin email links |
 | `PORTAL_URL` | `https://portal.fintera.app` | Customer portal origin for email deep links (`/reserva/:guid/seguimiento`, `/mis-reservas`) |

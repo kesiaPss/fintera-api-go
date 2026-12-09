@@ -40,7 +40,7 @@ succeeding. `TRUSTED_PROXIES` becomes a new optional configuration value.
 - `contract-cancellation-concurrency`: cancellation is atomic and re-validates contract state under a row lock, for both HTTP and scheduled callers.
 - `overdue-interest-accrual`: interest accrual is atomic per batch, skips payments that changed status, and keeps the contract balance cache consistent.
 - `scheduled-job-coordination`: a scheduled job runs on at most one replica per tick using an advisory lock keyed by job name.
-- `rate-limit-client-identity`: per-IP limits use only trusted proxy addresses for client identity and do not scan the whole map on the request path.
+- `rate-limit-client-identity`: per-IP limits use only trusted proxy addresses for client identity (preferring `X-Real-IP`, then `X-Forwarded-For`) and do not scan the whole map on the request path.
 
 ### Modified Capabilities
 <!-- None. The spec directory currently only has contract-pricing and customer-settings. -->
