@@ -79,6 +79,10 @@ func (s *contractRepoStub) UpdateClose(context.Context, uint, time.Time) error {
 	return s.err
 }
 
+func (s *contractRepoStub) FindByUserIDs(context.Context, []uint) ([]models.Contract, error) {
+	return nil, s.err
+}
+
 func (s *contractRepoStub) FindByGUIDWithDetails(context.Context, string) (*models.Contract, error) {
 	return s.byGUID, s.err
 }

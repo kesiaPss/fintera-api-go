@@ -75,6 +75,11 @@ func (m *mockContractRepo) FindByUser(ctx context.Context, userID uint) ([]model
 	return args.Get(0).([]models.Contract), args.Error(1)
 }
 
+func (m *mockContractRepo) FindByUserIDs(ctx context.Context, userIDs []uint) ([]models.Contract, error) {
+	args := m.Called(ctx, userIDs)
+	return args.Get(0).([]models.Contract), args.Error(1)
+}
+
 func (m *mockContractRepo) Create(ctx context.Context, contract *models.Contract) error {
 	args := m.Called(ctx, contract)
 	// Mirror what GORM does on insert so the tests can assert the links carry

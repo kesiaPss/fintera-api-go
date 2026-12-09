@@ -308,3 +308,9 @@ func (m *mockDocContractRepo) UpdateBalance(context.Context, uint, float64) erro
 // UpdateClose satisfies the column-targeted close transition; these tests do
 // not exercise closing.
 func (m *mockDocContractRepo) UpdateClose(context.Context, uint, time.Time) error { return nil }
+
+// FindByUserIDs satisfies the batched credit-score read; these tests do not
+// exercise it.
+func (m *mockDocContractRepo) FindByUserIDs(context.Context, []uint) ([]models.Contract, error) {
+	return nil, nil
+}
