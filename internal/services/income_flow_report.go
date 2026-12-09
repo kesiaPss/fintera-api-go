@@ -236,7 +236,7 @@ func incomeFlowPaymentDate(payment models.Payment) time.Time {
 // versus projected collections by payment type, collections per project,
 // signed accounting movements and the fiscal collection detail.
 func (s *ReportExportService) BuildIncomeFlowReport(ctx context.Context, filters ReportExportFilters) (*ReportDocument, error) {
-	generatedAt := time.Now()
+	generatedAt := models.BusinessNow()
 	periodLabel, periodKey := reportPeriodLabel(filters.StartDate, filters.EndDate, generatedAt)
 	sellerID := incomeFlowSellerScope(filters)
 

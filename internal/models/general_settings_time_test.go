@@ -109,3 +109,13 @@ func TestBusinessDayDiffIsWholeCalendarDays(t *testing.T) {
 		t.Errorf("BusinessDayDiff(future) = %d, want 0", got)
 	}
 }
+
+func TestFormatInDeploymentUsesBusinessZone(t *testing.T) {
+	withBusinessZone(t, "America/Tegucigalpa")
+
+	// 03:30 UTC on the 16th is 21:30 on the 15th in Honduras.
+	instant := time.Date(2026, time.January, 16, 3, 30, 0, 0, time.UTC)
+	if got := FormatInDeployment(instant, "02/01/2006 15:04"); got != "15/01/2026 21:30" {
+		t.Errorf("FormatInDeployment() = %q, want %q", got, "15/01/2026 21:30")
+	}
+}
