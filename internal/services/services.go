@@ -94,11 +94,9 @@ func NewServices(repos *repository.Repositories, worker *jobs.Worker, storage *s
 	_, _ = settingsSvc.Get(context.Background())
 
 	// Identity documents: the DNI and the RTN of a person. Each requirement is
-	// configured in the deployment settings; IDENTITY_DOCUMENTS_REQUIRED, when
-	// explicitly set, still overrides the pair during the rollout.
+	// configured in the deployment settings, like every other policy field.
 	identityDocumentSvc := NewIdentityDocumentService(
 		repos.IdentityDocument, repos.Contract, storage, auditSvc,
-		cfg.IdentityDocumentsRequired, cfg.IdentityDocumentsRequiredSet,
 	)
 	contractSvc.SetIdentityDocumentService(identityDocumentSvc)
 

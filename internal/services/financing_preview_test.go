@@ -36,30 +36,16 @@ func documentPolicy(dni, rtn bool) models.SettingsPolicy {
 func TestRequiredKindsComeFromTheSettingsPolicy(t *testing.T) {
 	withSchedulePolicy(t, documentPolicy(true, false))
 
-	svc := newIdentityTestServiceWithOverride(t, newFakeIdentityRepo(), &fakeContractRepo{}, false, false)
+	svc := NewIdentityDocumentService(newFakeIdentityRepo(), &fakeContractRepo{}, newIdentityTestStorage(t), nil)
 	dni, rtn := svc.RequiredKinds()
 	assert.True(t, dni)
 	assert.False(t, rtn, "the RTN is optional for this deployment")
 }
 
-func TestExplicitEnvFlagOverridesTheDNIandRTNSettings(t *testing.T) {
-	withSchedulePolicy(t, documentPolicy(false, false))
-
-	svc := newIdentityTestServiceWithOverride(t, newFakeIdentityRepo(), &fakeContractRepo{}, true, true)
-	dni, rtn := svc.RequiredKinds()
-	assert.True(t, dni)
-	assert.True(t, rtn)
-
-	svcOff := newIdentityTestServiceWithOverride(t, newFakeIdentityRepo(), &fakeContractRepo{}, false, true)
-	dni, rtn = svcOff.RequiredKinds()
-	assert.False(t, dni)
-	assert.False(t, rtn)
-}
-
 func TestCheckRequirementOnlyNamesTheRequiredMissingKinds(t *testing.T) {
 	withSchedulePolicy(t, documentPolicy(false, true))
 
-	svc := newIdentityTestServiceWithOverride(t, newFakeIdentityRepo(), &fakeContractRepo{}, false, false)
+	svc := NewIdentityDocumentService(newFakeIdentityRepo(), &fakeContractRepo{}, newIdentityTestStorage(t), nil)
 
 	err := svc.CheckRequirement(context.Background(), 7, nil)
 	require.Error(t, err)
@@ -167,11 +153,6 @@ func TestPreviewRejectsPlansThePolicyRefuses(t *testing.T) {
 	preview, err := NewPaymentScheduleService().Preview(context.Background(), contract)
 	require.NoError(t, err)
 	assert.Len(t, preview.Payments, 14)
-}
-
-func newIdentityTestServiceWithOverride(t *testing.T, repo *fakeIdentityRepo, contractRepo *fakeContractRepo, required bool, requiredSet bool) *IdentityDocumentService {
-	t.Helper()
-	return NewIdentityDocumentService(repo, contractRepo, newIdentityTestStorage(t), nil, required, requiredSet)
 }
 
 func previewTestDate() time.Time {

@@ -37,9 +37,9 @@ written it:
 
 1. validates every uploaded file (10 MB, allowed type) and answers `422`
    naming the offending file instead of dropping it silently;
-2. when `IDENTITY_DOCUMENTS_REQUIRED=true`, computes the kinds missing from the
-   applicant's `identity_documents` plus the ones in the request, and answers
-   `422` with `code: IDENTITY_DOCUMENTS_REQUIRED` and a `missing` array;
+2. computes the kinds required by the deployment settings that are missing from
+   the applicant's `identity_documents` plus the ones in the request, and
+   answers `422` with `code: IDENTITY_DOCUMENTS_REQUIRED` and a `missing` array;
 3. fills only the empty slots, keeping a document that is already on file and
    reporting its kind in `already_present`;
 4. creates the contract and its `contract_identity_documents` links in one

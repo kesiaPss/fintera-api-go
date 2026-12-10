@@ -69,32 +69,22 @@ type IdentityDocumentService struct {
 	contractRepo repository.ContractRepository
 	storage      *storage.LocalStorage
 	auditSvc     *AuditService
-	// required enables the contract-creation requirement. It is off during
-	// the rollout, while the two frontends are still being deployed.
-	required bool
-	// requiredSet marks that IDENTITY_DOCUMENTS_REQUIRED was explicitly set,
-	// in which case it overrides the DNI/RTN settings for the rollout window.
-	requiredSet bool
 }
 
-// NewIdentityDocumentService creates the identity document service.
-// `required`/`requiredSet` carry IDENTITY_DOCUMENTS_REQUIRED and whether it was
-// explicitly set; when set it overrides the DNI/RTN settings during rollout.
+// NewIdentityDocumentService creates the identity document service. The
+// contract-creation requirement is read from the deployment-wide settings, the
+// same policy row that drives the prima limits and the reminders.
 func NewIdentityDocumentService(
 	repo repository.IdentityDocumentRepository,
 	contractRepo repository.ContractRepository,
 	store *storage.LocalStorage,
 	auditSvc *AuditService,
-	required bool,
-	requiredSet bool,
 ) *IdentityDocumentService {
 	return &IdentityDocumentService{
 		repo:         repo,
 		contractRepo: contractRepo,
 		storage:      store,
 		auditSvc:     auditSvc,
-		required:     required,
-		requiredSet:  requiredSet,
 	}
 }
 
@@ -107,18 +97,11 @@ func (s *IdentityDocumentService) Required() bool {
 }
 
 // RequiredKinds reports which documents a contract creation must carry. The
-// deployment-wide settings are authoritative. IDENTITY_DOCUMENTS_REQUIRED, when
-// it is explicitly set, keeps overriding the DNI and the RTN together so a
-// rollout that already toggles the flag is not silently changed by an admin
-// saving the form.
+// deployment-wide settings are the only source, exactly like every other
+// policy field: whatever the admin saves is what contract creation enforces.
 func (s *IdentityDocumentService) RequiredKinds() (dni, rtn bool) {
 	policy := models.SettingsPolicySnapshot()
-	dni = policy.RequireIdentityDocument
-	rtn = policy.RequireTaxDocument
-	if s.requiredSet {
-		dni, rtn = s.required, s.required
-	}
-	return dni, rtn
+	return policy.RequireIdentityDocument, policy.RequireTaxDocument
 }
 
 // ValidateUpload checks one upload before anything is written. The error

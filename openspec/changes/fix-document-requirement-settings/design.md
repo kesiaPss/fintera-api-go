@@ -18,7 +18,9 @@ and the customer site consume the settings payload directly.
 - Persist only the DNI and RTN requirements.
 - Remove the income-proof setting from the API, the services and both
   frontends.
-- Keep the legacy `IDENTITY_DOCUMENTS_REQUIRED` override working for DNI/RTN.
+- Keep the settings row as the only source of the DNI/RTN requirement: the
+  legacy `IDENTITY_DOCUMENTS_REQUIRED` override is removed by the follow-up
+  change `remove-identity-documents-env-override`.
 
 **Non-Goals:**
 

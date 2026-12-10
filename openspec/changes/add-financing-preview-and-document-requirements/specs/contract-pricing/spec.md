@@ -38,20 +38,15 @@ claimed or any file is written.
 
 ### Requirement: Deployment flag compatibility
 
-When `IDENTITY_DOCUMENTS_REQUIRED` is explicitly configured it SHALL override
-the DNI and RTN settings together; when it is absent the settings SHALL decide.
-The flag SHALL NOT control the income proof.
+**Superseded by `remove-identity-documents-env-override`.** The legacy
+`IDENTITY_DOCUMENTS_REQUIRED` override was removed: the settings row is the
+only source of the DNI/RTN requirement, and no environment variable overrides
+it. The income proof never existed as a requirement.
 
-#### Scenario: Flag set off overrides settings
+#### Scenario: Admin toggle always decides
 
-- **GIVEN** `IDENTITY_DOCUMENTS_REQUIRED=false` is explicitly configured and
-  `require_identity_document` is true
-- **WHEN** a contract is created without a DNI
-- **THEN** the creation is not blocked by the identity requirement
-
-#### Scenario: Flag unset leaves the settings in charge
-
-- **GIVEN** `IDENTITY_DOCUMENTS_REQUIRED` is not configured and
-  `require_identity_document` is true
-- **WHEN** a contract is created without a DNI
-- **THEN** the response is `422 IDENTITY_DOCUMENTS_REQUIRED`
+- **GIVEN** any `require_identity_document` / `require_tax_document` values
+  saved through `PUT /api/v1/settings`
+- **WHEN** a contract is created
+- **THEN** contract creation enforces exactly those stored values
+- **AND** no environment configuration changes the outcome

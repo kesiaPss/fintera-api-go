@@ -152,9 +152,8 @@ never replaced by contract creation. Free-form `documents[N]` attachments stay
 available for other contract evidence, but they never satisfy a DNI/RTN
 requirement.
 
-`IDENTITY_DOCUMENTS_REQUIRED`, when it is **explicitly** configured, overrides
-the DNI/RTN pair together (it predates the settings and keeps rollouts
-predictable); when it is absent the settings decide.
+The settings row is the only source of the requirement: whatever the admin
+saves is what contract creation enforces. No environment variable overrides it.
 
 ## RBAC
 
@@ -496,7 +495,7 @@ the replaced file; there is no version history.
 | Who never reads them | the contract owner, even for its own documents |
 | Upload | replaces the document of that kind |
 | Contract creation | fills the empty slots and never replaces a document already on file; the response reports the kept kinds in `already_present` |
-| Requirement | enforced only when `IDENTITY_DOCUMENTS_REQUIRED=true`; a missing document answers `422` with `code: IDENTITY_DOCUMENTS_REQUIRED` and a `missing` array |
+| Requirement | enforced when the settings row says so (`require_identity_document` / `require_tax_document`); a missing document answers `422` with `code: IDENTITY_DOCUMENTS_REQUIRED` and a `missing` array |
 | Storage | under `STORAGE_PATH/identity_documents/`, with no static route; the files are only reachable through the authorized `content` and `preview` endpoints |
 | Formats | `application/pdf`, `image/jpeg`, `image/jpg`, `image/png`, `image/webp`, `image/heic`, `image/heif`, up to 10 MB |
 | Preview | a WebP downscaled copy served inline; PDF, HEIC and HEIF have no preview and fall back to the original inline |

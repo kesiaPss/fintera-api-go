@@ -174,9 +174,13 @@ func newIdentityTestStorage(t *testing.T) *storage.LocalStorage {
 
 func newIdentityTestService(t *testing.T, repo *fakeIdentityRepo, contractRepo *fakeContractRepo, required bool) *IdentityDocumentService {
 	t.Helper()
-	// requiredSet keeps these tests on the legacy flag semantics: the settings
-	// policy would otherwise decide which documents are required.
-	return NewIdentityDocumentService(repo, contractRepo, newIdentityTestStorage(t), nil, required, true)
+	// The settings policy decides the requirement, like every other policy
+	// field; seed it to match what the test asks for and restore it after.
+	policy := models.SettingsPolicySnapshot()
+	policy.RequireIdentityDocument = required
+	policy.RequireTaxDocument = required
+	withSchedulePolicy(t, policy)
+	return NewIdentityDocumentService(repo, contractRepo, newIdentityTestStorage(t), nil)
 }
 
 // newUploadFile builds the multipart header a handler would receive.
@@ -481,7 +485,7 @@ func TestMigrateLegacyDocumentsCreatesOneReadOnlyRowPerFile(t *testing.T) {
 	repo := newFakeIdentityRepo()
 	repo.legacyCount = 1
 	repo.withLegacy = []models.Contract{{ID: 4, DocumentPaths: &paths}}
-	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil, false, false)
+	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil)
 
 	result, err := svc.MigrateLegacyDocuments(context.Background())
 	require.NoError(t, err)
@@ -508,7 +512,7 @@ func TestMigrateLegacyDocumentsSkipsAPathItAlreadyMigrated(t *testing.T) {
 	repo := newFakeIdentityRepo()
 	repo.legacyCount = 1
 	repo.withLegacy = []models.Contract{{ID: 4, DocumentPaths: &paths}}
-	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil, false, false)
+	svc := NewIdentityDocumentService(repo, &fakeContractRepo{}, store, nil)
 
 	_, err = svc.MigrateLegacyDocuments(context.Background())
 	require.NoError(t, err)

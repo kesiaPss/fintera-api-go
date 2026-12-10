@@ -162,10 +162,19 @@ type identityTestEnv struct {
 
 func newIdentityTestEnv(t *testing.T, contract *models.Contract, required bool) *identityTestEnv {
 	t.Helper()
+	// The settings policy decides the requirement, like every other policy
+	// field; seed it to match what the test asks for and restore it after.
+	previous := models.SettingsPolicySnapshot()
+	policy := previous
+	policy.RequireIdentityDocument = required
+	policy.RequireTaxDocument = required
+	models.SetSettingsPolicy(policy)
+	t.Cleanup(func() { models.SetSettingsPolicy(previous) })
+
 	store, err := storage.NewLocalStorage(t.TempDir())
 	require.NoError(t, err)
 	repo := newHandlerIdentityRepo()
-	svc := services.NewIdentityDocumentService(repo, &handlerContractRepo{contract: contract}, store, nil, required, true)
+	svc := services.NewIdentityDocumentService(repo, &handlerContractRepo{contract: contract}, store, nil)
 	return &identityTestEnv{handler: NewIdentityDocumentHandler(svc), repo: repo, store: store}
 }
 

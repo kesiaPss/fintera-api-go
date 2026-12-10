@@ -23,16 +23,6 @@ type Config struct {
 	// Storage
 	StoragePath string
 
-	// IdentityDocumentsRequired enforces that a contract is created only when
-	// the applicant has a DNI and an RTN on file. It is off during the
-	// rollout, while the two frontends are still being deployed.
-	IdentityDocumentsRequired bool
-
-	// IdentityDocumentsRequiredSet reports whether IDENTITY_DOCUMENTS_REQUIRED
-	// was explicitly configured. When it was, the flag overrides the
-	// per-document settings for the DNI and the RTN.
-	IdentityDocumentsRequiredSet bool
-
 	// Request limits
 	// MaxJSONBodyBytes caps the JSON request bodies accepted by the API.
 	// Multipart uploads are exempt; they enforce their own per-endpoint size
@@ -71,31 +61,27 @@ func Load() (*Config, error) {
 	environment := getEnv("ENVIRONMENT", "development")
 
 	cfg := &Config{
-		Port:                      getEnv("PORT", "8080"),
-		Environment:               environment,
-		DatabaseURL:               getEnv("DATABASE_URL", ""),
-		JWTSecret:                 getEnv("JWT_SECRET", ""),
-		JWTExpirationHours:        getEnvAsInt("JWT_EXPIRATION_HOURS", 24),
-		StoragePath:               getEnv("STORAGE_PATH", "./storage"),
-		IdentityDocumentsRequired: getEnvAsBool("IDENTITY_DOCUMENTS_REQUIRED", false),
-		// The flag only overrides the per-document settings when it is
-		// explicitly configured; an unset variable leaves the settings in charge.
-		IdentityDocumentsRequiredSet: getEnv("IDENTITY_DOCUMENTS_REQUIRED", "") != "",
-		MaxJSONBodyBytes:             getEnvAsInt64("MAX_JSON_BODY_BYTES", 2097152), // 2 MiB
-		WorkerCount:                  getEnvAsInt("WORKER_COUNT", 5),
-		AllowedOrigins:               getEnvAsSlice("ALLOWED_ORIGINS", []string{"*"}),
-		AppURL:                       getEnv("APP_URL", "https://fintera.securexapp.com"),
-		PortalURL:                    getEnv("PORTAL_URL", "https://portal.fintera.app"),
-		ResendAPIKey:                 getEnv("RESEND_API_KEY", ""),
-		FromEmail:                    getEnv("FROM_EMAIL", "noreply@fintera.app"),
-		EmailOverrideTo:              getEnv("EMAIL_OVERRIDE_TO", ""),
-		EnableEmailNotifications:     getEnvAsBool("ENABLE_EMAIL_NOTIFICATIONS", false),
-		RollbarToken:                 getEnv("ROLLBAR_TOKEN", ""),
-		RollbarEnvironment:           getEnv("ROLLBAR_ENVIRONMENT", environment),
-		RollbarCodeVersion:           getEnv("ROLLBAR_CODE_VERSION", ""),
-		RollbarServerRoot:            getEnv("ROLLBAR_SERVER_ROOT", "github.com/sjperalta/fintera-api"),
-		DefaultEmail:                 getEnv("DEFAULT_EMAIL", ""),
-		DefaultPassword:              getEnv("DEFAULT_PASSWORD", ""),
+		Port:                     getEnv("PORT", "8080"),
+		Environment:              environment,
+		DatabaseURL:              getEnv("DATABASE_URL", ""),
+		JWTSecret:                getEnv("JWT_SECRET", ""),
+		JWTExpirationHours:       getEnvAsInt("JWT_EXPIRATION_HOURS", 24),
+		StoragePath:              getEnv("STORAGE_PATH", "./storage"),
+		MaxJSONBodyBytes:         getEnvAsInt64("MAX_JSON_BODY_BYTES", 2097152), // 2 MiB
+		WorkerCount:              getEnvAsInt("WORKER_COUNT", 5),
+		AllowedOrigins:           getEnvAsSlice("ALLOWED_ORIGINS", []string{"*"}),
+		AppURL:                   getEnv("APP_URL", "https://fintera.securexapp.com"),
+		PortalURL:                getEnv("PORTAL_URL", "https://portal.fintera.app"),
+		ResendAPIKey:             getEnv("RESEND_API_KEY", ""),
+		FromEmail:                getEnv("FROM_EMAIL", "noreply@fintera.app"),
+		EmailOverrideTo:          getEnv("EMAIL_OVERRIDE_TO", ""),
+		EnableEmailNotifications: getEnvAsBool("ENABLE_EMAIL_NOTIFICATIONS", false),
+		RollbarToken:             getEnv("ROLLBAR_TOKEN", ""),
+		RollbarEnvironment:       getEnv("ROLLBAR_ENVIRONMENT", environment),
+		RollbarCodeVersion:       getEnv("ROLLBAR_CODE_VERSION", ""),
+		RollbarServerRoot:        getEnv("ROLLBAR_SERVER_ROOT", "github.com/sjperalta/fintera-api"),
+		DefaultEmail:             getEnv("DEFAULT_EMAIL", ""),
+		DefaultPassword:          getEnv("DEFAULT_PASSWORD", ""),
 	}
 
 	// Validate required configuration

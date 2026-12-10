@@ -27,14 +27,11 @@ type identityCreationFixture struct {
 	applicantID uint
 }
 
-func newIdentityCreationFixture(t *testing.T, required bool) *identityCreationFixture {
-	t.Helper()
-	// The legacy semantics: the flag is explicitly configured, so it decides
-	// the DNI and the RTN regardless of the settings policy.
-	return newIdentityCreationFixtureWithOverride(t, required, true)
-}
-
-func newIdentityCreationFixtureWithOverride(t *testing.T, required bool, requiredSet bool) *identityCreationFixture {
+// newIdentityCreationFixture wires a contract service with the identity
+// document service attached. The settings policy decides the DNI and the RTN,
+// like every other policy field; tests seed it with
+// withSchedulePolicy(documentPolicy(...)) before creating the fixture.
+func newIdentityCreationFixture(t *testing.T) *identityCreationFixture {
 	t.Helper()
 	logger.Setup("test")
 	ctx := context.Background()
@@ -68,7 +65,7 @@ func newIdentityCreationFixtureWithOverride(t *testing.T, required bool, require
 
 	identityRepo := newFakeIdentityRepo()
 	service.SetIdentityDocumentService(NewIdentityDocumentService(
-		identityRepo, &fakeContractRepo{}, newIdentityTestStorage(t), nil, required, requiredSet,
+		identityRepo, &fakeContractRepo{}, newIdentityTestStorage(t), nil,
 	))
 
 	lot := &models.Lot{
@@ -99,7 +96,8 @@ func (f *identityCreationFixture) contract() *models.Contract {
 }
 
 func TestCreateWithIdentityDocumentsRejectsAMissingDocumentBeforeWritingAnything(t *testing.T) {
-	fixture := newIdentityCreationFixture(t, true)
+	withSchedulePolicy(t, documentPolicy(true, true))
+	fixture := newIdentityCreationFixture(t)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
 
 	_, err := fixture.service.CreateWithIdentityDocuments(
@@ -115,7 +113,8 @@ func TestCreateWithIdentityDocumentsRejectsAMissingDocumentBeforeWritingAnything
 }
 
 func TestCreateWithIdentityDocumentsRejectsAnUnsupportedFileNamingIt(t *testing.T) {
-	fixture := newIdentityCreationFixture(t, false)
+	withSchedulePolicy(t, documentPolicy(false, false))
+	fixture := newIdentityCreationFixture(t)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
 
 	_, err := fixture.service.CreateWithIdentityDocuments(
@@ -134,7 +133,8 @@ func TestCreateWithIdentityDocumentsRejectsAnUnsupportedFileNamingIt(t *testing.
 }
 
 func TestCreateWithIdentityDocumentsStoresBothDocumentsAndLinksThem(t *testing.T) {
-	fixture := newIdentityCreationFixture(t, true)
+	withSchedulePolicy(t, documentPolicy(true, true))
+	fixture := newIdentityCreationFixture(t)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
 
 	result, err := fixture.service.CreateWithIdentityDocuments(
@@ -162,7 +162,8 @@ func TestCreateWithIdentityDocumentsStoresBothDocumentsAndLinksThem(t *testing.T
 }
 
 func TestCreateWithIdentityDocumentsKeepsTheStoredDocumentAndReportsIt(t *testing.T) {
-	fixture := newIdentityCreationFixture(t, true)
+	withSchedulePolicy(t, documentPolicy(true, true))
+	fixture := newIdentityCreationFixture(t)
 	fixture.identity.docs[docKey(2, models.IdentityDocumentKindDNI)] = &models.IdentityDocument{
 		ID: 21, UserID: 2, Kind: models.IdentityDocumentKindDNI,
 		FilePath: "identity_documents/2026/01/viejo.png", OriginalFilename: "viejo.png",
@@ -184,7 +185,8 @@ func TestCreateWithIdentityDocumentsKeepsTheStoredDocumentAndReportsIt(t *testin
 }
 
 func TestCreateWithIdentityDocumentsWithoutTheServiceStillCreatesTheContract(t *testing.T) {
-	fixture := newIdentityCreationFixture(t, false)
+	withSchedulePolicy(t, documentPolicy(false, false))
+	fixture := newIdentityCreationFixture(t)
 	fixture.service.SetIdentityDocumentService(nil)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
 

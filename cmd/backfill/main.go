@@ -46,7 +46,6 @@ func main() {
 	historicalSaleSvc := services.NewHistoricalSaleService(repos.HistoricalSale, nil, nil, historicalClientSvc)
 	identityDocumentSvc := services.NewIdentityDocumentService(
 		repos.IdentityDocument, repos.Contract, store, nil,
-		cfg.IdentityDocumentsRequired, cfg.IdentityDocumentsRequiredSet,
 	)
 	registry := backfills.DefaultRegistry(backfills.Dependencies{
 		HistoricalSale:   historicalSaleSvc,

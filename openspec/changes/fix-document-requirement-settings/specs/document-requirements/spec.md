@@ -63,8 +63,9 @@ the missing kinds. The income proof SHALL NOT be treated as a requirement.
   attachment
 - **THEN** contract creation succeeds
 
-#### Scenario: Explicit environment override
+#### Scenario: Admin toggle always decides
 
-- **WHEN** `IDENTITY_DOCUMENTS_REQUIRED` is explicitly configured
-- **THEN** it overrides the DNI and RTN settings together
-- **AND** it never introduces an income requirement
+- **WHEN** an admin saves any value for `require_identity_document` or
+  `require_tax_document` through `PUT /api/v1/settings`
+- **THEN** contract creation enforces exactly those stored values
+- **AND** no environment configuration changes the outcome

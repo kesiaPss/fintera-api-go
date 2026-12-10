@@ -11,13 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The deployment settings, not the legacy flag, decide which documents a
-// reservation needs once both frontends ship.
+// The deployment settings decide which documents a reservation needs: the
+// settings row is the only source of the requirement.
 
 func TestCreateRejectsMissingDocumentsDrivenBySettings(t *testing.T) {
 	withSchedulePolicy(t, documentPolicy(true, false))
 
-	fixture := newIdentityCreationFixtureWithOverride(t, false, false)
+	fixture := newIdentityCreationFixture(t)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
 
 	// Only the DNI is required here; the RTN is optional for this deployment.
@@ -38,7 +38,7 @@ func TestCreateRejectsMissingDocumentsDrivenBySettings(t *testing.T) {
 func TestCreateAcceptsWhenTheOptionalDocumentsAreAbsent(t *testing.T) {
 	withSchedulePolicy(t, documentPolicy(false, false))
 
-	fixture := newIdentityCreationFixtureWithOverride(t, false, false)
+	fixture := newIdentityCreationFixture(t)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
 
 	result, err := fixture.service.CreateWithIdentityDocuments(
@@ -52,7 +52,7 @@ func TestCreateAcceptsWhenTheOptionalDocumentsAreAbsent(t *testing.T) {
 func TestCreateAcceptsTheRequiredDocumentsInTheRequest(t *testing.T) {
 	withSchedulePolicy(t, documentPolicy(true, true))
 
-	fixture := newIdentityCreationFixtureWithOverride(t, false, false)
+	fixture := newIdentityCreationFixture(t)
 	fixture.contracts.On("Create", mock.Anything, mock.AnythingOfType("*models.Contract")).Return(nil)
 
 	uploads := []IdentityDocumentUpload{
