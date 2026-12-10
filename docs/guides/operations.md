@@ -12,6 +12,10 @@ Production requirements:
 - `JWT_SECRET` (startup fails without it in production)
 - `STORAGE_PATH` pointing at a persistent volume
 - `ALLOWED_ORIGINS` restricted to trusted frontend origins
+- `TRUSTED_PROXIES` set to the proxy range in front of the API. On Railway
+  (no stable proxy CIDR published) use `0.0.0.0/0,::/0` when the service is
+  only reachable through the public edge; otherwise clients share one
+  rate-limit bucket
 - `RESEND_API_KEY` and `FROM_EMAIL` if email is enabled
 - `ROLLBAR_TOKEN` if error tracking is enabled
 
@@ -152,17 +156,61 @@ binding). Profile pictures are dimension-checked before decoding (max 4096 px
 per side, 16M pixels total) so a compressed pixel bomb cannot expand into
 hundreds of MB of bitmap memory.
 
+Connection timeouts are per route (`middleware.RequestDeadlines`, registered
+before the gzip middleware so it can set the deadline on the raw writer):
+
+- `ReadHeaderTimeout` 5s; `ReadTimeout` 15s for ordinary requests.
+- Multipart requests extend the read deadline to 2 minutes
+  (`UploadReadTimeout`), so a 10 MB upload does not need a fast link.
+- `WriteTimeout` is 0 globally. JSON responses get a 30s write deadline;
+  report exports (`*_export`), PDFs (`*_pdf`), receipt/document downloads,
+  and the static `/uploads` and `/receipts` roots get 10 minutes
+  (`LongWriteTimeout`). `http.TimeoutHandler` is deliberately not used: it
+  buffers the whole response, does not stop the handler, and would break the
+  streamed exports.
+
+Public routes are rate-limited per client (see `api-and-auth.md`). The limiter
+identifies a client in this order: for a request whose TCP peer is in
+`TRUSTED_PROXIES`, the platform's `X-Real-IP` header (validated as an IP), then
+gin's `X-Forwarded-For` resolution, then the socket peer. With the variable
+unset, every forwarding header is ignored and the TCP peer is the identity —
+safe from header spoofing, but behind a proxy every client shares one bucket.
+
+Railway's public edge overwrites `X-Real-IP` and `X-Forwarded-For` on every
+forwarded request and recommends `X-Real-IP` for client-IP rate limiting. It
+does **not** publish a stable proxy CIDR. For a service that is only reachable
+through Railway's public edge (no other service in the same environment can
+reach its port over private networking and no TCP proxy is exposed), set
+`TRUSTED_PROXIES=0.0.0.0/0,::/0`: external clients still cannot forge the
+headers, and per-client limits work. If another service shares the environment
+and can reach the API privately, those requests are not sanitized by the edge,
+so trust-all lets them choose their identity — put your own proxy with a known
+range in front, or leave the variable unset and accept shared buckets. An
+invalid value logs an error at startup and falls back to trusting nothing.
+
 ## Background jobs
 
 Recurring jobs run inside each API process. Consequences:
 
 - Restarting an instance stops scheduled work until it starts again
   (`ScheduleEveryImmediate` runs each job once at startup).
-- Running multiple replicas runs each job multiple times. Jobs that send email
-  rely on `overdue_reminder_sent_at` / `upcoming_reminder_sent_at` to avoid
-  duplicates, but other jobs are not globally coordinated.
+- Running multiple replicas no longer runs each job multiple times: every
+  scheduled tick and the startup backfill first acquire a PostgreSQL advisory
+  lock keyed by job name (`AdvisoryLocker` in
+  `internal/jobs/advisory_lock.go`). The replica that loses logs
+  `Scheduled job skipped: another instance holds the lock` (info) and waits for
+  the next tick. The lock is released when the job returns (success or failure)
+  and dies with the connection, so a crashed replica cannot strand a job.
 - Long-running jobs compete with request workers only via goroutines; there is
   no separate job process.
+- Each job runs under a deadline (`JOB_TIMEOUT`, default 15m). A job that
+  ignores its context is not killed, but it is reported as timed out and
+  counted as failed once it returns.
+- Fire-and-forget jobs (notifications, emails) use a bounded queue
+  (`ASYNC_QUEUE_SIZE`, default 200) drained by the async workers. When the
+  queue is full, new jobs are dropped and logged as
+  `Async queue full, dropping job`; this is deliberate backpressure so a burst
+  cannot spawn unbounded goroutines.
 
 For higher scale, move scheduling to a dedicated worker deployment or external
 scheduler.
@@ -171,9 +219,11 @@ scheduler.
 
 - **Logs:** structured `slog`. JSON in production, text elsewhere, written to
   stdout. `LOG_FORMAT=text` forces text; `LOG_LEVEL` (default `info`) controls
-  verbosity. `LOG_FILE` additionally duplicates every record to that path — a
-  local debugging aid only; deployed logging must keep flowing to stdout for the
-  platform collector, and the file is not rotated.
+  verbosity. `LOG_FILE` additionally duplicates every record to that path in
+  non-production environments — a local debugging aid only. With
+  `ENVIRONMENT=production` it is ignored (one warning is logged at startup) so
+  deployed records keep flowing to stdout for the platform collector; the file
+  is not rotated.
 - **Request logs** (`Incoming request`) carry `requestId`, `method`, `route`
   (Gin route template, e.g. `/api/v1/projects/:project_id`), `status`,
   `durationMs`, `ip`, `user_agent`, and `user_id` when authenticated. The raw
@@ -256,7 +306,8 @@ operation.
 
 ### Known hardening gaps
 
-- No rate limiting or login throttling.
+- Public-route rate limits exist, but authenticated routes and login still
+  have no limiter or login throttling.
 - Refresh tokens are stored as plain random strings.
 - File contents are validated by MIME header, not magic bytes.
 - `/uploads` is publicly served without authentication.

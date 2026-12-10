@@ -21,8 +21,18 @@ type ContractRepository interface {
 	FindByGUIDWithDetails(ctx context.Context, guid string) (*models.Contract, error)
 	FindByIDWithDetailsForUpdate(ctx context.Context, id uint) (*models.Contract, error)
 	FindByGUIDWithDetailsForUpdate(ctx context.Context, guid string) (*models.Contract, error)
+	// LockByID takes a row-level FOR UPDATE lock on the contract without
+	// loading it. Payment state changes call it first so all flows lock in
+	// the same order (contract, then payment) and cannot deadlock. It is
+	// meaningful only inside a RunInTx transaction.
+	LockByID(ctx context.Context, id uint) error
 	FindByLot(ctx context.Context, lotID uint) ([]models.Contract, error)
 	FindByUser(ctx context.Context, userID uint) ([]models.Contract, error)
+	// FindByUserIDs returns the contracts of the given applicants with their
+	// payments preloaded, in one query per association. The credit-score job
+	// uses it to avoid one contract query per user plus one payment query per
+	// contract.
+	FindByUserIDs(ctx context.Context, userIDs []uint) ([]models.Contract, error)
 	// PortfolioContractsByApplicants returns the contract lines of a seller's
 	// clients in one query: approved/signed/closed contracts plus the pending or
 	// submitted reservation that holds a lot.
@@ -36,6 +46,14 @@ type ContractRepository interface {
 	// without the links of its applicant.
 	CreateWithIdentityDocuments(ctx context.Context, contract *models.Contract, links []models.ContractIdentityDocument) error
 	Update(ctx context.Context, contract *models.Contract) error
+	// UpdateBalance writes only the cached balance column. Balance refreshes
+	// must use it instead of Update: the contract row may have changed after it
+	// was read (status, notes, commission fields), and a full-row save would
+	// overwrite those columns with stale values.
+	UpdateBalance(ctx context.Context, id uint, balance float64) error
+	// UpdateClose writes only the columns a close transition owns. Like the
+	// balance refresh, it must not save the whole row.
+	UpdateClose(ctx context.Context, id uint, closedAt time.Time) error
 	// UpdateCancellation locks the contract and writes only cancellation-owned
 	// fields, preserving a commission payout that may complete concurrently.
 	UpdateCancellation(ctx context.Context, contract *models.Contract) error
@@ -53,7 +71,7 @@ type ContractRepository interface {
 	FindReservationsAwaitingVoucher(ctx context.Context, olderThanHours int) ([]models.Contract, error)
 	MarkReservationReminderSent(ctx context.Context, id uint) error
 	MarkCommissionPaid(ctx context.Context, id uint, paidBy uint, amount float64) (float64, *uint, error)
-	GetStats(ctx context.Context, sellerID uint) (*ContractStats, error)
+	GetStats(ctx context.Context, sellerID uint, financingType string) (*ContractStats, error)
 	HasActiveContracts(ctx context.Context, userID uint) (bool, error)
 }
 
@@ -138,6 +156,14 @@ func (r *contractRepository) FindByGUIDWithDetails(ctx context.Context, guid str
 	return &contract, nil
 }
 
+func (r *contractRepository) LockByID(ctx context.Context, id uint) error {
+	var locked models.Contract
+	return r.db.WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").
+		First(&locked, id).Error
+}
+
 // FindByIDWithDetailsForUpdate locks the contract row before loading its
 // associated detail. The second read uses the same transaction-scoped handle.
 func (r *contractRepository) FindByIDWithDetailsForUpdate(ctx context.Context, id uint) (*models.Contract, error) {
@@ -180,6 +206,18 @@ func (r *contractRepository) FindByUser(ctx context.Context, userID uint) ([]mod
 		Where("applicant_user_id = ?", userID).
 		Preload("Lot.Project").
 		Preload("Seller").
+		Preload("Payments").
+		Find(&contracts).Error
+	return contracts, err
+}
+
+func (r *contractRepository) FindByUserIDs(ctx context.Context, userIDs []uint) ([]models.Contract, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	var contracts []models.Contract
+	err := r.db.WithContext(ctx).
+		Where("applicant_user_id IN ?", userIDs).
 		Preload("Payments").
 		Find(&contracts).Error
 	return contracts, err
@@ -262,6 +300,43 @@ func (r *contractRepository) CreateWithIdentityDocuments(ctx context.Context, co
 
 func (r *contractRepository) Update(ctx context.Context, contract *models.Contract) error {
 	return r.db.WithContext(ctx).Save(contract).Error
+}
+
+// UpdateBalance writes only the balance column, leaving every other column
+// untouched so a refresh cannot resurrect stale values read before another
+// request updated the same row.
+func (r *contractRepository) UpdateBalance(ctx context.Context, id uint, balance float64) error {
+	result := r.db.WithContext(ctx).
+		Model(&models.Contract{}).
+		Where("id = ?", id).
+		Update("balance", balance)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// UpdateClose writes only the columns the close transition owns (status,
+// closed_at, active), never the whole row.
+func (r *contractRepository) UpdateClose(ctx context.Context, id uint, closedAt time.Time) error {
+	result := r.db.WithContext(ctx).
+		Model(&models.Contract{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{
+			"status":    models.ContractStatusClosed,
+			"closed_at": closedAt,
+			"active":    false,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 // UpdateCancellation serializes cancellation against commission payout and
@@ -379,6 +454,14 @@ func (r *contractRepository) List(ctx context.Context, query *ContractQuery) ([]
 			}
 			db = db.Where("contracts.created_at <= ?", val)
 		}
+		// Financing filters: the modality and, for bank contracts, the bank or
+		// financier name the customer reported (free text, partial match).
+		if val, ok := query.Filters["financing_type"]; ok && val != "" {
+			db = db.Where("contracts.financing_type = ?", val)
+		}
+		if val, ok := query.Filters["bank_name"]; ok && val != "" {
+			db = db.Where("contracts.bank_name ILIKE ?", "%"+val+"%")
+		}
 	}
 
 	if val, ok := query.Filters["guid"]; ok && val != "" {
@@ -439,12 +522,20 @@ func (r *contractRepository) List(ctx context.Context, query *ContractQuery) ([]
 		db = db.Offset((query.Page - 1) * query.PerPage).Limit(query.PerPage)
 	}
 
-	// Load associations (Lot.Project, ApplicantUser, Creator)
+	// Load associations (Lot.Project, ApplicantUser, Creator, Seller). The user
+	// associations are narrowed to the columns the list DTO reads: users rows
+	// are wide (password hash, settings, ...) and the full row is wasted I/O.
 	err := db.
 		Preload("Lot.Project").
-		Preload("ApplicantUser").
-		Preload("Creator").
-		Preload("Seller").
+		Preload("ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "identity", "credit_score")
+		}).
+		Preload("Creator", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name")
+		}).
+		Preload("Seller", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "email")
+		}).
 		Find(&contracts).Error
 
 	if err != nil {
@@ -490,6 +581,9 @@ func (r *contractRepository) List(ctx context.Context, query *ContractQuery) ([]
 	// preloading every installment for every contract in the page.
 	if len(contracts) > 0 {
 		if err := r.loadNextPayments(ctx, contracts); err != nil {
+			return nil, 0, err
+		}
+		if err := r.loadPaymentsInReview(ctx, contracts); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -607,6 +701,47 @@ func (r *contractRepository) loadNextPayments(ctx context.Context, contracts []m
 	return nil
 }
 
+// loadPaymentsInReview fills Contract.PaymentsInReview for each contract using
+// one batched query grouped by contract id. A payment is in review when it is
+// submitted and carries an uploaded receipt.
+func (r *contractRepository) loadPaymentsInReview(ctx context.Context, contracts []models.Contract) error {
+	if len(contracts) == 0 {
+		return nil
+	}
+
+	ids := make([]uint, 0, len(contracts))
+	indexByID := make(map[uint]int, len(contracts))
+	for i := range contracts {
+		ids = append(ids, contracts[i].ID)
+		indexByID[contracts[i].ID] = i
+	}
+
+	var results []struct {
+		ContractID uint
+		Count      int
+	}
+	err := r.db.WithContext(ctx).
+		Model(&models.Payment{}).
+		Select("contract_id, COUNT(*) AS count").
+		Where("contract_id IN ?", ids).
+		Where("status = ?", models.PaymentStatusSubmitted).
+		Where("document_path IS NOT NULL AND document_path <> ''").
+		Group("contract_id").
+		Scan(&results).Error
+	if err != nil {
+		return err
+	}
+
+	for i := range results {
+		index, ok := indexByID[results[i].ContractID]
+		if !ok {
+			continue
+		}
+		contracts[index].PaymentsInReview = results[i].Count
+	}
+	return nil
+}
+
 // ContractStats holds the count of contracts by status plus the money still
 // outstanding on active contracts.
 type ContractStats struct {
@@ -635,15 +770,26 @@ func scopeSeller(db *gorm.DB, sellerID uint) *gorm.DB {
 	)
 }
 
+// scopeFinancingType restricts a contract-derived query to one financing
+// modality so the KPI row agrees with a financing-filtered list. An empty
+// value leaves the query untouched.
+func scopeFinancingType(db *gorm.DB, financingType string) *gorm.DB {
+	if financingType == "" {
+		return db
+	}
+	return db.Where("contracts.financing_type = ?", financingType)
+}
+
 // GetStats aggregates the contract KPIs. sellerID scopes every contract-derived
-// number to one seller's book; the reservations-without-contract count stays
-// global because a lot that never produced a contract has no seller.
-func (r *contractRepository) GetStats(ctx context.Context, sellerID uint) (*ContractStats, error) {
+// number to one seller's book and financingType to one modality; the
+// reservations-without-contract count stays global because a lot that never
+// produced a contract has no seller or modality.
+func (r *contractRepository) GetStats(ctx context.Context, sellerID uint, financingType string) (*ContractStats, error) {
 	stats := &ContractStats{}
 
 	// Execute a single query to get counts by status
-	rows, err := scopeSeller(r.db.WithContext(ctx).
-		Model(&models.Contract{}), sellerID).
+	rows, err := scopeFinancingType(scopeSeller(r.db.WithContext(ctx).
+		Model(&models.Contract{}), sellerID), financingType).
 		Select("status, count(*) as count").
 		Group("status").
 		Rows()
@@ -678,20 +824,20 @@ func (r *contractRepository) GetStats(ctx context.Context, sellerID uint) (*Cont
 
 	// Active contracts (approved and not closed/cancelled). This mirrors the
 	// contracts.active flag maintained by the state machine.
-	if err := scopeSeller(r.db.WithContext(ctx).
+	if err := scopeFinancingType(scopeSeller(r.db.WithContext(ctx).
 		Model(&models.Contract{}).
-		Where("active = ?", true), sellerID).
+		Where("active = ?", true), sellerID), financingType).
 		Count(&stats.Active).Error; err != nil {
 		return nil, err
 	}
 
 	// Outstanding balance of active contracts: pending and submitted
 	// installments that have not been collected yet.
-	if err := scopeSeller(r.db.WithContext(ctx).
+	if err := scopeFinancingType(scopeSeller(r.db.WithContext(ctx).
 		Model(&models.Payment{}).
 		Joins("JOIN contracts ON contracts.id = payments.contract_id").
 		Where("contracts.active = ?", true).
-		Where("payments.status IN ?", []string{models.PaymentStatusPending, models.PaymentStatusSubmitted}), sellerID).
+		Where("payments.status IN ?", []string{models.PaymentStatusPending, models.PaymentStatusSubmitted}), sellerID), financingType).
 		Select("COALESCE(SUM(payments.amount), 0)").
 		Scan(&stats.PendingBalance).Error; err != nil {
 		return nil, err
@@ -702,12 +848,12 @@ func (r *contractRepository) GetStats(ctx context.Context, sellerID uint) (*Cont
 		Total float64
 		Count int64
 	}
-	if err := scopeSeller(r.db.WithContext(ctx).
+	if err := scopeFinancingType(scopeSeller(r.db.WithContext(ctx).
 		Model(&models.Payment{}).
 		Joins("JOIN contracts ON contracts.id = payments.contract_id").
 		Where("contracts.active = ?", true).
 		Where("payments.status = ?", models.PaymentStatusPending).
-		Where("payments.due_date < CURRENT_DATE"), sellerID).
+		Where("payments.due_date < CURRENT_DATE"), sellerID), financingType).
 		Select("COALESCE(SUM(payments.amount), 0) as total, COUNT(*) as count").
 		Scan(&overdue).Error; err != nil {
 		return nil, err
@@ -887,6 +1033,15 @@ type overdueAgingRow struct {
 // PaymentRepository defines the interface for payment data access
 type PaymentRepository interface {
 	FindByID(ctx context.Context, id uint) (*models.Payment, error)
+	// FindByIDForUpdate locks the payment row (SELECT ... FOR UPDATE) and
+	// returns it without associations, for the state-change flows. It is
+	// meaningful only inside a RunInTx transaction.
+	FindByIDForUpdate(ctx context.Context, id uint) (*models.Payment, error)
+	// LockPendingIDs locks the given payments and returns the subset that is
+	// still pending. The overdue interest job calls it inside its batch
+	// transaction so interest is never posted to a payment that was settled
+	// after the batch was scanned.
+	LockPendingIDs(ctx context.Context, ids []uint) ([]uint, error)
 	FindByContract(ctx context.Context, contractID uint) ([]models.Payment, error)
 	Create(ctx context.Context, payment *models.Payment) error
 	Update(ctx context.Context, payment *models.Payment) error
@@ -961,6 +1116,31 @@ func (r *paymentRepository) FindByID(ctx context.Context, id uint) (*models.Paym
 		return nil, err
 	}
 	return &payment, nil
+}
+
+func (r *paymentRepository) FindByIDForUpdate(ctx context.Context, id uint) (*models.Payment, error) {
+	var payment models.Payment
+	err := r.db.WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		First(&payment, id).Error
+	if err != nil {
+		return nil, err
+	}
+	return &payment, nil
+}
+
+func (r *paymentRepository) LockPendingIDs(ctx context.Context, ids []uint) ([]uint, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var locked []uint
+	err := r.db.WithContext(ctx).
+		Model(&models.Payment{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id IN ? AND status = ?", ids, models.PaymentStatusPending).
+		Order("id ASC").
+		Pluck("payments.id", &locked).Error
+	return locked, err
 }
 
 func (r *paymentRepository) FindByContract(ctx context.Context, contractID uint) ([]models.Payment, error) {
@@ -1040,6 +1220,11 @@ func (r *paymentRepository) List(ctx context.Context, query *ListQuery) ([]model
 		db = db.Where("payments.status = ? AND payments.due_date < CURRENT_DATE - 30 AND payments.due_date >= CURRENT_DATE - 60", models.PaymentStatusPending)
 	case "90":
 		db = db.Where("payments.status = ? AND payments.due_date < CURRENT_DATE - 60", models.PaymentStatusPending)
+	}
+
+	// Receipt bank filter: the registry bank that originated the payment.
+	if val, ok := query.Filters["bank_id"]; ok && val != "" {
+		db = db.Where("payments.bank_id = ?", val)
 	}
 
 	// Apply date filters
@@ -1153,8 +1338,13 @@ func (r *paymentRepository) List(ctx context.Context, query *ListQuery) ([]model
 	err := db.
 		Select("payments.*"). // Ensure we select only payment fields, especially when joining
 		Preload("Contract.Lot.Project").
-		Preload("Contract.ApplicantUser").
-		Preload("ApprovedByUser").
+		// PaymentResponse only reads these user columns; skip the wide user row.
+		Preload("Contract.ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "identity")
+		}).
+		Preload("ApprovedByUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name")
+		}).
 		Find(&payments).Error
 
 	return payments, total, err
@@ -1723,8 +1913,13 @@ func (r *paymentRepository) FindByUserID(ctx context.Context, userID uint) ([]mo
 		Joins("JOIN contracts ON contracts.id = payments.contract_id").
 		Where("contracts.applicant_user_id = ?", userID).
 		Preload("Contract.Lot.Project").
-		Preload("Contract.ApplicantUser").
-		Preload("ApprovedByUser").
+		// Same narrow projection as List: the response reads only these columns.
+		Preload("Contract.ApplicantUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name", "phone", "identity")
+		}).
+		Preload("ApprovedByUser", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id", "full_name")
+		}).
 		Order("payments.due_date ASC").
 		Find(&payments).Error
 	return payments, err

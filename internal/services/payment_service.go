@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/sjperalta/fintera-api/internal/jobs"
@@ -25,6 +28,12 @@ type UserFinancingSummary struct {
 	Currency  string  `json:"currency"`
 }
 
+// Receipt bank validation errors.
+var (
+	ErrReceiptBankRequired = errors.New("el comprobante requiere el banco de origen")
+	ErrReceiptBankInvalid  = errors.New("la referencia bancaria del comprobante no es válida")
+)
+
 type PaymentService struct {
 	repo            repository.PaymentRepository
 	contractRepo    repository.ContractRepository
@@ -36,6 +45,12 @@ type PaymentService struct {
 	auditSvc        *AuditService
 	storage         *storage.LocalStorage
 	worker          *jobs.Worker
+	bankSvc         *BankService
+	// runInTx serializes payment state changes: the state check, the payment
+	// update and the ledger writes run in one transaction with the contract
+	// and payment rows locked. Unit tests may leave it nil; the service then
+	// runs the same logic without the enclosing transaction.
+	runInTx repository.TransactionRunner
 }
 
 func NewPaymentService(
@@ -64,6 +79,49 @@ func NewPaymentService(
 	}
 }
 
+// SetBankService wires the financing bank registry. Keeping it as a setter
+// preserves the constructor used by focused unit tests.
+func (s *PaymentService) SetBankService(bank *BankService) {
+	s.bankSvc = bank
+}
+
+// SetTransactionRunner wires the database transaction runner used by the
+// payment state changes. It is a setter to preserve the existing constructor.
+func (s *PaymentService) SetTransactionRunner(runner repository.TransactionRunner) {
+	s.runInTx = runner
+}
+
+// WithRepositories returns a service clone backed entirely by one
+// transaction-scoped repository bundle.
+func (s *PaymentService) WithRepositories(repos *repository.Repositories) *PaymentService {
+	if s == nil || repos == nil {
+		return nil
+	}
+	clone := *s
+	clone.repo = repos.Payment
+	clone.contractRepo = repos.Contract
+	clone.lotRepo = repos.Lot
+	clone.ledgerRepo = repos.Ledger
+	if s.contractSvc != nil {
+		clone.contractSvc = s.contractSvc.WithRepositories(repos)
+	}
+	return &clone
+}
+
+// runLocked executes fn with a repository-scoped clone of the service. With a
+// runner wired, the clone writes through one database transaction and the
+// locking flag tells fn it may take row locks. Without a runner (focused unit
+// tests) fn runs directly against the service's repositories with locking
+// disabled; production wiring in NewServices always sets the runner.
+func (s *PaymentService) runLocked(ctx context.Context, fn func(tx *PaymentService, locking bool) error) error {
+	if s.runInTx == nil {
+		return fn(s, false)
+	}
+	return s.runInTx(ctx, func(repos *repository.Repositories) error {
+		return fn(s.WithRepositories(repos), true)
+	})
+}
+
 func (s *PaymentService) FindByID(ctx context.Context, id uint) (*models.Payment, error) {
 	return s.repo.FindByID(ctx, id)
 }
@@ -74,6 +132,13 @@ func (s *PaymentService) FindByContract(ctx context.Context, contractID uint) ([
 
 func (s *PaymentService) List(ctx context.Context, query *repository.ListQuery) ([]models.Payment, int64, error) {
 	return s.repo.List(ctx, query)
+}
+
+// contractNotPayable reports whether a contract state no longer accepts
+// payments. Signed contracts still collect installments; cancelled and closed
+// ones do not.
+func contractNotPayable(status string) bool {
+	return status == models.ContractStatusCancelled || status == models.ContractStatusClosed
 }
 
 // ensureReservationContractApproved enforces the review order: the contract
@@ -95,6 +160,8 @@ func (s *PaymentService) ensureReservationContractApproved(ctx context.Context, 
 }
 
 func (s *PaymentService) Approve(ctx context.Context, id uint, amount, interestAmount, paidAmount float64, actorID uint, ip, userAgent string) (*models.Payment, error) {
+	// Fast path: fail cheaply on the common invalid states before opening a
+	// transaction. The authoritative check runs again under the row lock.
 	payment, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -107,7 +174,64 @@ func (s *PaymentService) Approve(ctx context.Context, id uint, amount, interestA
 	if err := s.ensureReservationContractApproved(ctx, payment); err != nil {
 		return nil, err
 	}
+	if contractNotPayable(payment.Contract.Status) {
+		return nil, ErrContractNotPayable
+	}
 
+	var approved *models.Payment
+	contractID := payment.ContractID
+	if err := s.runLocked(ctx, func(tx *PaymentService, locking bool) error {
+		target := payment
+		if locking {
+			// Lock order: contract row first, then payment row. Every payment
+			// state change follows it, so cancel/approve/accrual cannot deadlock.
+			if err := tx.contractRepo.LockByID(ctx, contractID); err != nil {
+				return err
+			}
+			// Re-check the contract state under the lock: a cancellation that
+			// committed after the fast-path read must win.
+			contract, err := tx.contractRepo.FindByID(ctx, contractID)
+			if err != nil {
+				return err
+			}
+			if contractNotPayable(contract.Status) {
+				return ErrContractNotPayable
+			}
+			locked, err := tx.repo.FindByIDForUpdate(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !locked.MayApprove() {
+				return ErrInvalidState
+			}
+			if err := tx.ensureReservationContractApproved(ctx, locked); err != nil {
+				return err
+			}
+			target = locked
+		}
+		var err error
+		approved, err = tx.approveLocked(ctx, target, paidAmount, actorID)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
+	// Side effects run only after the transaction committed, so async readers
+	// never observe a half-approved payment. Reload with associations first:
+	// the locked row is read without preloads, and the API response carries
+	// contract/applicant/lot/project detail from them.
+	if reloaded, err := s.repo.FindByID(ctx, id); err == nil {
+		approved = reloaded
+	}
+
+	s.enqueueApproveSideEffects(ctx, approved, paidAmount, actorID, ip, userAgent)
+
+	return approved, nil
+}
+
+// approveLocked performs the state change and ledger writes on the given
+// (transaction-scoped) service. The payment row must already be locked.
+func (s *PaymentService) approveLocked(ctx context.Context, payment *models.Payment, paidAmount float64, actorID uint) (*models.Payment, error) {
 	paidAmount = payment.EffectivePaidAmount(paidAmount)
 
 	now := time.Now()
@@ -187,6 +311,12 @@ func (s *PaymentService) Approve(ctx context.Context, id uint, amount, interestA
 		}
 	}
 
+	return payment, nil
+}
+
+// enqueueApproveSideEffects runs the async work an approval triggers: lot
+// status, balance refresh, user notification and the audit entry.
+func (s *PaymentService) enqueueApproveSideEffects(ctx context.Context, payment *models.Payment, paidAmount float64, actorID uint, ip, userAgent string) {
 	// Update contract balance and Lot status
 	s.worker.EnqueueAsync(func(ctx context.Context) error {
 		// Update lot status to financed if this is a reservation payment
@@ -215,10 +345,12 @@ func (s *PaymentService) Approve(ctx context.Context, id uint, amount, interestA
 				return err
 			}
 
-			// Email notification
-			// We need to ensure payment has contract loaded or passed correctly
-			payment.Contract = *contract // Attach Loaded contract
-			return s.emailSvc.SendPaymentApproved(ctx, payment)
+			// Email notification. Work on a copy: the caller may serialize the
+			// returned payment while this goroutine runs, so mutating the
+			// shared payment here would race the HTTP response writer.
+			emailPayment := *payment
+			emailPayment.Contract = *contract
+			return s.emailSvc.SendPaymentApproved(ctx, &emailPayment)
 		}
 		return nil
 	})
@@ -226,8 +358,6 @@ func (s *PaymentService) Approve(ctx context.Context, id uint, amount, interestA
 	// Audit log
 	logIgnoredError("write payment approve audit log", s.auditSvc.Log(ctx, actorID, "APPROVE", "Payment", payment.ID,
 		fmt.Sprintf("Pago de %.2f aprobado para contrato #%d", paidAmount, payment.ContractID), ip, userAgent))
-
-	return payment, nil
 }
 
 // applyToPendingInstallments reduces future obligations from the end of the
@@ -245,6 +375,7 @@ func (s *PaymentService) applyToPendingInstallments(ctx context.Context, payment
 }
 
 func (s *PaymentService) Reject(ctx context.Context, id uint, actorID uint, reason string, ip, userAgent string) (*models.Payment, error) { // Updated signature verification
+	// Fast path, re-validated under the row lock.
 	payment, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -254,13 +385,43 @@ func (s *PaymentService) Reject(ctx context.Context, id uint, actorID uint, reas
 		return nil, ErrInvalidState
 	}
 
-	payment.Status = models.PaymentStatusRejected
-	if reason != "" {
-		payment.RejectionReason = &reason
-	}
+	var rejected *models.Payment
+	contractID := payment.ContractID
+	if err := s.runLocked(ctx, func(tx *PaymentService, locking bool) error {
+		target := payment
+		if locking {
+			// Lock order: contract row first, then payment row.
+			if err := tx.contractRepo.LockByID(ctx, contractID); err != nil {
+				return err
+			}
+			locked, err := tx.repo.FindByIDForUpdate(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !locked.MayReject() {
+				return ErrInvalidState
+			}
+			target = locked
+		}
 
-	if err := s.repo.Update(ctx, payment); err != nil {
+		target.Status = models.PaymentStatusRejected
+		if reason != "" {
+			target.RejectionReason = &reason
+		}
+		if err := tx.repo.Update(ctx, target); err != nil {
+			return err
+		}
+		rejected = target
+		return nil
+	}); err != nil {
 		return nil, err
+	}
+	payment = rejected
+
+	// Reload with associations so the response keeps the contract/applicant/
+	// lot/project detail (the locked row is read without preloads).
+	if reloaded, err := s.repo.FindByID(ctx, id); err == nil {
+		payment = reloaded
 	}
 
 	// Notify user (in-app + email with reason)
@@ -301,10 +462,14 @@ type PaymentReceiptDetails struct {
 	PaymentMethod       string
 	PaymentDate         *time.Time
 	Note                string
+	// BankID references the registry bank; BankName is the free-text "other"
+	// bank. Exactly one of them is required.
+	BankID   *uint
+	BankName string
 }
 
 func (s *PaymentService) UpdateReceiptPath(ctx context.Context, id uint, path string) error {
-	return s.UpdateReceipt(ctx, id, path, PaymentReceiptDetails{}, 0)
+	return s.updateReceipt(ctx, id, path, PaymentReceiptDetails{}, 0, false)
 }
 
 // ValidateReceiptUpload rejects receipts for payments that no longer accept
@@ -317,7 +482,7 @@ func (s *PaymentService) ValidateReceiptUpload(ctx context.Context, payment *mod
 	}
 
 	switch payment.Status {
-	case models.PaymentStatusPaid, models.PaymentStatusReadjustment:
+	case models.PaymentStatusPaid, models.PaymentStatusReadjustment, models.PaymentStatusCancelled:
 		return fmt.Errorf("este pago ya no admite comprobante")
 	}
 
@@ -328,6 +493,8 @@ func (s *PaymentService) ValidateReceiptUpload(ctx context.Context, payment *mod
 	switch payment.Contract.Status {
 	case models.ContractStatusClosed, models.ContractStatusSigned:
 		return fmt.Errorf("el contrato está liquidado")
+	case models.ContractStatusCancelled:
+		return fmt.Errorf("el contrato está cancelado")
 	case models.ContractStatusApproved:
 		balance, err := s.ledgerRepo.CalculateBalance(ctx, payment.ContractID)
 		if err != nil {
@@ -345,6 +512,10 @@ func (s *PaymentService) ValidateReceiptUpload(ctx context.Context, payment *mod
 // collection details (received amount, method, payment date, reference and
 // note). The payment still waits for admin approval.
 func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path string, details PaymentReceiptDetails, actorID uint) error {
+	return s.updateReceipt(ctx, id, path, details, actorID, true)
+}
+
+func (s *PaymentService) updateReceipt(ctx context.Context, id uint, path string, details PaymentReceiptDetails, actorID uint, requireBank bool) error {
 	payment, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
@@ -352,6 +523,11 @@ func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path string
 
 	if err := s.ValidateReceiptUpload(ctx, payment); err != nil {
 		return err
+	}
+	if requireBank {
+		if err := s.applyReceiptBank(ctx, payment, details); err != nil {
+			return err
+		}
 	}
 
 	payment.DocumentPath = &path
@@ -398,6 +574,39 @@ func (s *PaymentService) UpdateReceipt(ctx context.Context, id uint, path string
 			"Comprobante de pago cargado, pendiente de revisión", "", ""))
 	}
 
+	return nil
+}
+
+// applyReceiptBank validates the receipt's bank reference and stores both the
+// id and the readable name. The registry name is frozen at upload time so a
+// later rename does not rewrite the receipt history.
+func (s *PaymentService) applyReceiptBank(ctx context.Context, payment *models.Payment, details PaymentReceiptDetails) error {
+	name := strings.TrimSpace(details.BankName)
+	hasName := name != ""
+	hasID := details.BankID != nil && *details.BankID != 0
+	switch {
+	case hasID && hasName:
+		return ErrReceiptBankInvalid
+	case !hasID && !hasName:
+		return ErrReceiptBankRequired
+	}
+	if hasID {
+		if s.bankSvc == nil {
+			return ErrReceiptBankInvalid
+		}
+		bank, err := s.bankSvc.Resolve(ctx, *details.BankID)
+		if err != nil {
+			return ErrReceiptBankInvalid
+		}
+		payment.BankID = &bank.ID
+		payment.BankName = &bank.Name
+		return nil
+	}
+	if len([]rune(name)) > MaxBankNameLength {
+		return ErrReceiptBankInvalid
+	}
+	payment.BankID = nil
+	payment.BankName = &name
 	return nil
 }
 
@@ -529,15 +738,15 @@ func (s *PaymentService) updateContractBalance(ctx context.Context, contractID u
 		return err
 	}
 
-	// Get contract details
+	// The status is only needed for the auto-close decision below. The write is
+	// column-targeted: a full-row save here would overwrite concurrent changes
+	// (status, notes, commission fields) with the values read above.
 	contract, err := s.contractRepo.FindByID(ctx, contractID)
 	if err != nil {
 		return err
 	}
 
-	// Update balance field
-	contract.Balance = &balance
-	if err := s.contractRepo.Update(ctx, contract); err != nil {
+	if err := s.contractRepo.UpdateBalance(ctx, contractID, balance); err != nil {
 		return err
 	}
 
@@ -553,15 +762,17 @@ func (s *PaymentService) updateContractBalance(ctx context.Context, contractID u
 
 // CalculateOverdueInterest calculates and applies interest for overdue payments.
 // The dataset is streamed in keyset batches so memory stays bounded no matter
-// how many installments are overdue: ledger entries and payment updates are
-// flushed per batch instead of accumulated for the whole run.
+// how many installments are overdue. Each batch's ledger entries and payment
+// updates are written in one transaction: payments are re-locked and re-checked
+// as still pending inside it, so interest never lands on a payment that was
+// settled after the batch was scanned. The contracts touched by a committed
+// batch get their cached balance refreshed.
 func (s *PaymentService) CalculateOverdueInterest(ctx context.Context) error {
 	overdueCount := 0
 	totalInterestCalculated := 0.0
 
 	err := s.repo.FindOverdueInBatches(ctx, repository.PaymentScanBatchSize, func(payments []models.Payment) error {
 		var ledgerEntries []models.ContractLedgerEntry
-		paymentUpdates := make(map[uint]float64)
 
 		for _, payment := range payments {
 			// Filter: Only Installments
@@ -611,25 +822,101 @@ func (s *PaymentService) CalculateOverdueInterest(ctx context.Context) error {
 			}
 
 			ledgerEntries = append(ledgerEntries, entry)
-			paymentUpdates[payment.ID] = interestAmount
-
-			overdueCount++
-			totalInterestCalculated += interestAmount
 		}
 
-		// Flush this batch. Batch update ledger entries
-		if len(ledgerEntries) > 0 {
-			if err := s.ledgerRepo.BatchUpsertInterest(ctx, ledgerEntries); err != nil {
+		if len(ledgerEntries) == 0 {
+			return nil
+		}
+
+		// Flush this batch as one transaction. With a runner wired (all
+		// production paths) the contract rows are locked first (same order as
+		// the payment state-change flows, so accrual cannot deadlock against an
+		// approval), then the payment rows are locked and re-checked as pending.
+		var applied []models.ContractLedgerEntry
+		if err := s.runLocked(ctx, func(tx *PaymentService, locking bool) error {
+			candidates := ledgerEntries
+			if locking {
+				contractSet := make(map[uint]struct{})
+				for i := range candidates {
+					contractSet[candidates[i].ContractID] = struct{}{}
+				}
+				// Sorted so two accrual runs could never take contracts in
+				// opposite order even without the advisory lock.
+				contractIDs := make([]uint, 0, len(contractSet))
+				for contractID := range contractSet {
+					contractIDs = append(contractIDs, contractID)
+				}
+				sort.Slice(contractIDs, func(i, j int) bool { return contractIDs[i] < contractIDs[j] })
+				for _, contractID := range contractIDs {
+					if err := tx.contractRepo.LockByID(ctx, contractID); err != nil {
+						return err
+					}
+				}
+				ids := make([]uint, 0, len(candidates))
+				for i := range candidates {
+					if candidates[i].PaymentID != nil {
+						ids = append(ids, *candidates[i].PaymentID)
+					}
+				}
+				pendingIDs, err := tx.repo.LockPendingIDs(ctx, ids)
+				if err != nil {
+					return err
+				}
+				pending := make(map[uint]struct{}, len(pendingIDs))
+				for _, id := range pendingIDs {
+					pending[id] = struct{}{}
+				}
+				candidates = make([]models.ContractLedgerEntry, 0, len(candidates))
+				for i := range ledgerEntries {
+					if ledgerEntries[i].PaymentID == nil {
+						continue
+					}
+					if _, ok := pending[*ledgerEntries[i].PaymentID]; ok {
+						candidates = append(candidates, ledgerEntries[i])
+					}
+				}
+			}
+			if len(candidates) == 0 {
+				return nil
+			}
+
+			if err := tx.ledgerRepo.BatchUpsertInterest(ctx, candidates); err != nil {
 				logger.Error("Failed to batch update interest ledger entries", "error", err)
 				return err
 			}
-		}
 
-		// Batch update payments
-		if len(paymentUpdates) > 0 {
-			if err := s.repo.BatchUpdateInterest(ctx, paymentUpdates); err != nil {
+			paymentUpdates := make(map[uint]float64, len(candidates))
+			for i := range candidates {
+				paymentUpdates[*candidates[i].PaymentID] = -candidates[i].Amount
+			}
+			if err := tx.repo.BatchUpdateInterest(ctx, paymentUpdates); err != nil {
 				logger.Error("Failed to batch update payment interest amounts", "error", err)
 				return err
+			}
+			applied = candidates
+			return nil
+		}); err != nil {
+			return err
+		}
+
+		if len(applied) == 0 {
+			return nil
+		}
+
+		// The batch committed: refresh the cached balance of every contract it
+		// touched so contracts.balance stays equal to the ledger sum.
+		affectedContracts := make(map[uint]struct{})
+		for i := range applied {
+			affectedContracts[applied[i].ContractID] = struct{}{}
+			overdueCount++
+			totalInterestCalculated += -applied[i].Amount
+		}
+		if s.contractRepo != nil {
+			for contractID := range affectedContracts {
+				if err := s.updateContractBalance(ctx, contractID); err != nil {
+					logger.Error("Failed to refresh contract balance after interest accrual",
+						"contractID", contractID, "error", err)
+				}
 			}
 		}
 

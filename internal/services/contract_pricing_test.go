@@ -169,11 +169,80 @@ func TestValidateContractPricing(t *testing.T) {
 
 	t.Run("zero policy fields fall back to defaults", func(t *testing.T) {
 		withSchedulePolicy(t, models.SettingsPolicy{})
-		contract := pricingContract(models.FinancingTypeDirect, 100000, 10000, 5000, 12)
+		contract := pricingContract(models.FinancingTypeDirect, 100000, 5000, 2500, 12)
 		if got := pricingCode(t, ValidateContractPricing(contract)); got != PricingErrDownPaymentBelowMinimum {
 			t.Errorf("code = %q, want %q", got, PricingErrDownPaymentBelowMinimum)
 		}
 	})
+}
+
+func TestValidateContractPricingFixedBankPrima(t *testing.T) {
+	t.Cleanup(func() { models.SetSettingsPolicy(models.SettingsPolicySnapshot()) })
+	withSchedulePolicy(t, models.SettingsPolicy{
+		DownPaymentMinPercent: 20,
+		DownPaymentMaxPercent: 80,
+		ReservationMinPercent: 50,
+		PaymentTermMin:        3,
+		PaymentTermMax:        24,
+		DefaultCurrency:       "HNL",
+	})
+
+	ref := 10.0
+	bankID := uint(4)
+	build := func(amount, percentDown, reserve float64) *models.Contract {
+		contract := pricingContract(models.FinancingTypeBank, amount, amount*percentDown/100, reserve, 0)
+		contract.BankID = &bankID
+		contract.BankReferencePercent = &ref
+		return contract
+	}
+
+	t.Run("fixed prima passes below the global minimum", func(t *testing.T) {
+		// The global minimum is 20%, but the bank's 10% reference wins.
+		if err := ValidateContractPricing(build(1500000, 10, 75000)); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("a different prima is rejected", func(t *testing.T) {
+		contract := pricingContract(models.FinancingTypeBank, 1500000, 200000, 100000, 0)
+		contract.BankID = &bankID
+		contract.BankReferencePercent = &ref
+		if got := pricingCode(t, ValidateContractPricing(contract)); got != PricingErrDownPaymentPercentFixedByBank {
+			t.Errorf("code = %q, want %q", got, PricingErrDownPaymentPercentFixedByBank)
+		}
+	})
+
+	t.Run("the reservation rule still applies", func(t *testing.T) {
+		contract := build(1500000, 10, 70000) // below 50% of 150,000
+		if got := pricingCode(t, ValidateContractPricing(contract)); got != PricingErrReserveBelowMinPercent {
+			t.Errorf("code = %q, want %q", got, PricingErrReserveBelowMinPercent)
+		}
+	})
+
+	t.Run("legacy bank contracts keep the global window", func(t *testing.T) {
+		contract := pricingContract(models.FinancingTypeBank, 100000, 10000, 5000, 0)
+		if got := pricingCode(t, ValidateContractPricing(contract)); got != PricingErrDownPaymentBelowMinimum {
+			t.Errorf("code = %q, want %q", got, PricingErrDownPaymentBelowMinimum)
+		}
+	})
+}
+
+func TestRoundingAndMarkupHelpers(t *testing.T) {
+	if got := roundToNearest(1357400, 1000); got != 1357000 {
+		t.Errorf("roundToNearest(1357400, 1000) = %v, want 1357000", got)
+	}
+	if got := roundToNearest(73333.33, 100); got != 73300 {
+		t.Errorf("roundToNearest(73333.33, 100) = %v, want 73300", got)
+	}
+	if got := ApplyDirectMarkup(1234000, 10); got != 1357000 {
+		t.Errorf("ApplyDirectMarkup = %v, want 1357000", got)
+	}
+	if got := ApplyDirectMarkup(1234567, 0); got != 1234567 {
+		t.Errorf("0%% markup = %v, want the exact list price", got)
+	}
+	if got := BankPrima(1500000, 10); got != 150000 {
+		t.Errorf("BankPrima = %v, want 150000", got)
+	}
 }
 
 // TestContractService_CreateRejectsInvalidPricing pins that a direct contract
@@ -208,8 +277,8 @@ func TestContractService_CreateRejectsInvalidPricing(t *testing.T) {
 	lotRepo.On("FindByID", ctx, uint(1)).Return(lot, nil)
 
 	amount := 100000.0
-	down := 10000.0
-	reserve := 5000.0
+	down := 5000.0
+	reserve := 2500.0
 	contract := &models.Contract{
 		LotID:           1,
 		ApplicantUserID: 2,

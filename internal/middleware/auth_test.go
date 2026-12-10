@@ -39,6 +39,7 @@ func TestRequireAdminSellerOrOwner(t *testing.T) {
 		{name: "other customer is forbidden", userID: 4, role: "user", targetID: "9", wantStatus: http.StatusForbidden},
 		{name: "admin can read anyone", userID: 1, role: "admin", targetID: "9", wantStatus: http.StatusOK},
 		{name: "seller keeps existing access", userID: 2, role: "seller", targetID: "9", wantStatus: http.StatusOK},
+		{name: "collaborator can read anyone", userID: 3, role: "collaborator", targetID: "9", wantStatus: http.StatusOK},
 	}
 
 	for _, tt := range tests {
@@ -47,6 +48,67 @@ func TestRequireAdminSellerOrOwner(t *testing.T) {
 				t.Fatalf("status = %d, want %d", got, tt.wantStatus)
 			}
 		})
+	}
+}
+
+func TestRequireAdminOrOwner(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name       string
+		userID     uint
+		role       string
+		targetID   string
+		wantStatus int
+	}{
+		{name: "owner can update own profile", userID: 4, role: "user", targetID: "4", wantStatus: http.StatusOK},
+		{name: "admin can update anyone", userID: 1, role: "admin", targetID: "9", wantStatus: http.StatusOK},
+		{name: "collaborator can reach the profile update handler", userID: 3, role: "collaborator", targetID: "9", wantStatus: http.StatusOK},
+		{name: "seller cannot update another user", userID: 2, role: "seller", targetID: "9", wantStatus: http.StatusForbidden},
+		{name: "customer cannot update another user", userID: 4, role: "user", targetID: "9", wantStatus: http.StatusForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := performRequest(RequireAdminOrOwner(), tt.userID, tt.role, tt.targetID).Code; got != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tt.wantStatus)
+			}
+		})
+	}
+}
+
+func TestRequireAdminOrCollaborator(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name       string
+		role       string
+		wantStatus int
+	}{
+		{name: "admin passes", role: "admin", wantStatus: http.StatusOK},
+		{name: "collaborator passes", role: "collaborator", wantStatus: http.StatusOK},
+		{name: "seller fails", role: "seller", wantStatus: http.StatusForbidden},
+		{name: "customer fails", role: "user", wantStatus: http.StatusForbidden},
+		{name: "unknown role fails", role: "", wantStatus: http.StatusForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := performRequest(RequireAdminOrCollaborator(), 3, tt.role, "9").Code; got != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tt.wantStatus)
+			}
+		})
+	}
+}
+
+func TestRequireAdminKeepsCollaboratorOut(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	if got := performRequest(RequireAdmin(), 3, "collaborator", "9").Code; got != http.StatusForbidden {
+		t.Fatalf("collaborator status = %d, want %d", got, http.StatusForbidden)
+	}
+	if got := performRequest(RequireAdmin(), 1, "admin", "9").Code; got != http.StatusOK {
+		t.Fatalf("admin status = %d, want %d", got, http.StatusOK)
 	}
 }
 

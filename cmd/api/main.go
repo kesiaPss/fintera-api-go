@@ -25,6 +25,7 @@ import (
 	"github.com/sjperalta/fintera-api/internal/handlers"
 	"github.com/sjperalta/fintera-api/internal/jobs"
 	"github.com/sjperalta/fintera-api/internal/middleware"
+	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/sjperalta/fintera-api/internal/repository"
 	"github.com/sjperalta/fintera-api/internal/services"
 	"github.com/sjperalta/fintera-api/internal/storage"
@@ -120,7 +121,15 @@ func main() {
 	repos := repository.NewRepositories(db)
 
 	// Initialize background worker
-	worker := jobs.NewWorker(cfg.WorkerCount)
+	worker := jobs.NewWorker(cfg.WorkerCount, jobs.WithAsyncQueueSize(cfg.AsyncQueueSize))
+	worker.SetJobTimeout(cfg.JobTimeout)
+	// Scheduled jobs take a Postgres advisory lock per job name so, with
+	// multiple replicas, only one runs each tick.
+	if sqlDB, err := db.DB(); err == nil {
+		worker.SetJobLocker(jobs.NewAdvisoryLocker(sqlDB))
+	} else {
+		logger.Warn("Background job advisory locking unavailable; jobs may run on every replica", "error", err)
+	}
 	logger.Info("Started background worker", "goroutines", cfg.WorkerCount)
 
 	// Initialize services
@@ -149,12 +158,17 @@ func main() {
 	}
 
 	// Create HTTP server
+	// All request deadlines are per route (see RequestDeadlines): the server
+	// keeps a short header timeout, a read timeout tuned for JSON bodies
+	// (multipart uploads extend it), and no global write timeout because
+	// streamed report exports legitimately take minutes.
 	server := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      0,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	// Start server in a goroutine
@@ -217,6 +231,23 @@ func main() {
 func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 	router := gin.New()
 
+	// ClientIP() may consult X-Forwarded-For only for peers listed in
+	// TRUSTED_PROXIES. With the list empty, the TCP peer is authoritative and
+	// forged headers cannot spoof the rate-limit key. Deployments behind a
+	// proxy must configure the platform range, otherwise all clients share one
+	// bucket.
+	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		logger.Error("Invalid TRUSTED_PROXIES value; falling back to no trusted proxies", "error", err)
+		_ = router.SetTrustedProxies(nil)
+	}
+
+	// rateLimit keeps the limiter's client-identity trust list in sync with the
+	// engine's. Behind a trusted proxy the limiter prefers X-Real-IP (the
+	// header Railway's edge overwrites); otherwise the TCP peer is the key.
+	rateLimit := func(limit int, window time.Duration) gin.HandlerFunc {
+		return middleware.RateLimit(limit, window, cfg.TrustedProxies...)
+	}
+
 	// Cap multipart buffering at 8 MiB in memory; larger file parts spill to
 	// temporary files on disk. This applies to handlers that read uploads
 	// through Gin's c.FormFile/c.MultipartForm; handlers that call
@@ -229,6 +260,9 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 	}
 	router.Use(gin.Recovery())
 	router.Use(middleware.RequestLogger())
+	// Deadlines must be set before the gzip middleware wraps the writer: the
+	// raw writer is the one that supports SetWriteDeadline.
+	router.Use(middleware.RequestDeadlines())
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
 
@@ -242,7 +276,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 
 	// Public seller referral links: resolve, record the visit and redirect with
 	// the signed 30-day attribution. 60 requests per minute per IP.
-	router.GET("/r/:guid", middleware.RateLimit(60, time.Minute), h.Referral.Redirect)
+	router.GET("/r/:guid", rateLimit(60, time.Minute), h.Referral.Redirect)
 
 	// API v1 routes
 	v1 := router.Group("/api/v1")
@@ -269,6 +303,9 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 		// General settings (public read; writes are admin-only below)
 		v1.GET("/settings", h.Settings.Show)
 
+		// Active financing banks (public read; the admin catalog is below).
+		v1.GET("/public/banks", h.Bank.PublicIndex)
+
 		// Authentication (public)
 		auth := v1.Group("/auth")
 		{
@@ -284,7 +321,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 
 		// Public customer portal catalog (no auth; 60 req/min per IP)
 		public := v1.Group("/public")
-		public.Use(middleware.RateLimit(60, time.Minute))
+		public.Use(rateLimit(60, time.Minute))
 		{
 			public.GET("/projects", h.Public.ListProjects)
 			// The plan preview the portals show while the buyer tunes the plan.
@@ -301,7 +338,7 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 			// Guest reservation creation is tighter: 5 per IP per hour.
 			public.POST("/projects/:guid/lots/:lot_guid/contracts",
 				middleware.OptionalAuth(cfg.JWTSecret),
-				middleware.RateLimit(5, time.Hour),
+				rateLimit(5, time.Hour),
 				h.Contract.CreateGuest,
 			)
 
@@ -312,13 +349,13 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 			// The wizard uploads the reservation voucher before the guest has
 			// a session; only pending reservation payments are accepted.
 			public.POST("/payments/:payment_id/upload_receipt",
-				middleware.RateLimit(10, time.Minute),
+				rateLimit(10, time.Minute),
 				h.Payment.UploadPublicReservationReceipt,
 			)
 
 			// Resend the account setup email for a guest reservation.
 			public.POST("/reservations/:guid/resend-access",
-				middleware.RateLimit(5, time.Hour),
+				rateLimit(5, time.Hour),
 				h.Contract.ResendGuestAccess,
 			)
 		}
@@ -337,64 +374,16 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 			protected.GET("/identity_documents/:id/content", h.IdentityDocument.Content)
 			protected.GET("/identity_documents/:id/preview", h.IdentityDocument.Preview)
 
-			// Admin-only routes
+			// Admin-only routes (strict boundary). Audits, analytics and the
+			// commission read endpoints stay in the sellerAdmin group below so
+			// sellers keep their existing access; collaborators are excluded
+			// from both groups.
 			admin := protected.Group("")
 			admin.Use(middleware.RequireAdmin())
 			{
-				// User management (admin only; PUT /users/:user_id is below for admin or owner)
-
-				admin.DELETE("/users/:user_id", h.User.Delete)
-				admin.PUT("/users/:user_id/toggle_status", h.User.ToggleStatus)
+				// User restore and score override remain administrator-only.
 				admin.POST("/users/:user_id/restore", h.User.Restore)
 				admin.PATCH("/users/:user_id/score", h.Score.Override)
-
-				// Seller client portfolio: listing and reassignment are admin
-				// only. A seller uses /users?my_clients=1 for their own book.
-				// /users/clients is the unfiltered book (all sellers).
-				admin.GET("/users/clients", h.User.AllClients)
-				admin.GET("/users/:user_id/clients", h.User.Clients)
-				admin.POST("/users/:user_id/clients/reassign", h.User.ReassignClients)
-
-				// Identity documents of a person. The upload is admin-only
-				// because it replaces the document; the listing is also open
-				// to a seller with a contract in scope, so it is registered in
-				// the sellerAdmin group below.
-				admin.POST("/users/:user_id/identity_documents", h.IdentityDocument.UploadForUser)
-
-				// Contract approval/rejection/cancellation/delete (admin only)
-				admin.DELETE("/projects/:project_id/lots/:lot_id/contracts/:contract_id", h.Contract.Delete)
-				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/approve", h.Contract.Approve)
-				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/reject", h.Contract.Reject)
-				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/cancel", h.Contract.Cancel)
-				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/schedule/repair", h.Contract.RepairSchedule)
-				admin.PATCH("/contracts/:guid/commission/pay", h.Contract.PayCommission)
-				admin.GET("/contracts/:guid/commission/payout-preview", h.Contract.PreviewCommissionPayout)
-				admin.GET("/contracts/:guid/assignments", h.Contract.Assignments)
-				admin.POST("/contracts/:guid/assignments", h.Contract.Reassign)
-				admin.POST("/contracts/:guid/reminder", h.Contract.SendReminder)
-				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/capital_repayment", h.Contract.CapitalRepayment)
-
-				// Payment approval/rejection/undo (admin only)
-				admin.POST("/payments/:payment_id/approve", h.Payment.Approve)
-				admin.POST("/payments/:payment_id/reject", h.Payment.Reject)
-				admin.POST("/payments/:payment_id/undo", h.Payment.Undo)
-				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments/:payment_id/approve", h.Payment.ApproveByContract)
-				admin.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments/:payment_id/reject", h.Payment.RejectByContract)
-
-				// Project management (admin only)
-				admin.POST("/projects", h.Project.Create)
-				admin.PUT("/projects/:project_id", h.Project.Update)
-				admin.DELETE("/projects/:project_id", h.Project.Delete)
-				admin.POST("/projects/:project_id/approve", h.Project.Approve)
-				admin.POST("/projects/:project_id/publish", h.Project.Publish)
-				admin.POST("/projects/:project_id/unpublish", h.Project.Unpublish)
-				admin.POST("/projects/import", h.Project.Import)
-				admin.GET("/projects/import/template", h.Project.ImportTemplate)
-
-				// Lot management (admin only)
-				admin.POST("/projects/:project_id/lots", h.Lot.Create)
-				admin.PUT("/projects/:project_id/lots/:lot_id", h.Lot.Update)
-				admin.DELETE("/projects/:project_id/lots/:lot_id", h.Lot.Delete)
 
 				// Job status (admin only)
 				admin.GET("/jobs/status", h.Job.Status)
@@ -402,34 +391,6 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 				// Recover reservations left without a seller when the automatic
 				// pool was empty (admin only).
 				admin.POST("/assignments/backfill", h.Assignment.BackfillUnassigned)
-
-				// Branding (admin only)
-				admin.PUT("/branding", h.Branding.Update)
-				admin.POST("/branding/logo", h.Branding.UploadLogo)
-				admin.DELETE("/branding/logo", h.Branding.DeleteLogo)
-
-				// General settings (admin only)
-				admin.PUT("/settings", h.Settings.Update)
-
-				// Project media (admin only)
-				admin.GET("/projects/:project_id/drawings", h.Media.ListDrawings)
-				admin.POST("/projects/:project_id/drawings", h.Media.UploadDrawings)
-				admin.PATCH("/drawings/:drawing_id", h.Media.UpdateDrawing)
-				admin.DELETE("/drawings/:drawing_id", h.Media.DeleteDrawing)
-				admin.POST("/projects/:project_id/photos", h.Media.UploadProjectPhotos)
-				admin.GET("/projects/:project_id/photos", h.Media.ListProjectPhotos)
-				admin.PATCH("/project-photos/:photo_id", h.Media.UpdateProjectPhoto)
-				admin.DELETE("/project-photos/:photo_id", h.Media.DeleteProjectPhoto)
-				admin.POST("/projects/:project_id/lots/:lot_id/photos", h.Media.UploadLotPhotos)
-				admin.GET("/projects/:project_id/lots/:lot_id/photos", h.Media.ListLotPhotos)
-				admin.PATCH("/photos/:photo_id", h.Media.UpdateLotPhoto)
-				admin.DELETE("/photos/:photo_id", h.Media.DeleteLotPhoto)
-
-				// Project payment instructions (admin only)
-				admin.GET("/projects/:project_id/payment-instructions", h.Instructions.Index)
-				admin.POST("/projects/:project_id/payment-instructions", h.Instructions.Create)
-				admin.PATCH("/projects/:project_id/payment-instructions/:instruction_id", h.Instructions.Update)
-				admin.DELETE("/projects/:project_id/payment-instructions/:instruction_id", h.Instructions.Delete)
 
 				// Commission rules and per-seller exceptions (admin only; the
 				// read-only rules endpoint is also available to sellers below).
@@ -440,13 +401,109 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 				// Apply a commission credit generated by a cancelled contract.
 				admin.POST("/commissions/credits/:id/apply", h.Commission.ApplyCredit)
 
+				// Commission payout is part of the excluded Comisiones module.
+				admin.PATCH("/contracts/:guid/commission/pay", h.Contract.PayCommission)
+				admin.GET("/contracts/:guid/commission/payout-preview", h.Contract.PreviewCommissionPayout)
+
 				// Historical-sale validation (admin only). Validation never
 				// creates a reservation.
 				admin.POST("/historical_sales/:id/validate", h.HistoricalSale.Validate)
 				admin.POST("/historical_sales/:id/reject", h.HistoricalSale.Reject)
 			}
 
-			// User data access (Admin, Seller, or Owner)
+			// Operational routes for administrators and collaborators.
+			adminCollaborator := protected.Group("")
+			adminCollaborator.Use(middleware.RequireAdminOrCollaborator())
+			{
+				// User management (PUT /users/:user_id is below for admin,
+				// collaborator or owner).
+				adminCollaborator.DELETE("/users/:user_id", h.User.Delete)
+				adminCollaborator.PUT("/users/:user_id/toggle_status", h.User.ToggleStatus)
+
+				// Seller client portfolio: listing and reassignment.
+				// /users/clients is the unfiltered book (all sellers).
+				adminCollaborator.GET("/users/clients", h.User.AllClients)
+				adminCollaborator.GET("/users/:user_id/clients", h.User.Clients)
+				adminCollaborator.POST("/users/:user_id/clients/reassign", h.User.ReassignClients)
+
+				// Identity documents of a person. The upload replaces the
+				// document; the listing is registered in the staff read group.
+				adminCollaborator.POST("/users/:user_id/identity_documents", h.IdentityDocument.UploadForUser)
+
+				// Contract lifecycle (admin and collaborator)
+				adminCollaborator.DELETE("/projects/:project_id/lots/:lot_id/contracts/:contract_id", h.Contract.Delete)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/approve", h.Contract.Approve)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/reject", h.Contract.Reject)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/cancel", h.Contract.Cancel)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/schedule/repair", h.Contract.RepairSchedule)
+				adminCollaborator.GET("/contracts/:guid/assignments", h.Contract.Assignments)
+				adminCollaborator.POST("/contracts/:guid/assignments", h.Contract.Reassign)
+				adminCollaborator.POST("/contracts/:guid/reminder", h.Contract.SendReminder)
+				adminCollaborator.PATCH("/contracts/:guid/conditions", h.Contract.AdjustConditions)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/capital_repayment", h.Contract.CapitalRepayment)
+
+				// Payment approval/rejection/undo (admin and collaborator)
+				adminCollaborator.POST("/payments/:payment_id/approve", h.Payment.Approve)
+				adminCollaborator.POST("/payments/:payment_id/reject", h.Payment.Reject)
+				adminCollaborator.POST("/payments/:payment_id/undo", h.Payment.Undo)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments/:payment_id/approve", h.Payment.ApproveByContract)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments/:payment_id/reject", h.Payment.RejectByContract)
+
+				// Project management (admin and collaborator)
+				adminCollaborator.POST("/projects", h.Project.Create)
+				adminCollaborator.PUT("/projects/:project_id", h.Project.Update)
+				adminCollaborator.DELETE("/projects/:project_id", h.Project.Delete)
+				adminCollaborator.POST("/projects/:project_id/approve", h.Project.Approve)
+				adminCollaborator.POST("/projects/:project_id/publish", h.Project.Publish)
+				adminCollaborator.POST("/projects/:project_id/unpublish", h.Project.Unpublish)
+				adminCollaborator.POST("/projects/import", h.Project.Import)
+				adminCollaborator.GET("/projects/import/template", h.Project.ImportTemplate)
+
+				// Lot management (admin and collaborator)
+				adminCollaborator.POST("/projects/:project_id/lots", h.Lot.Create)
+				adminCollaborator.PUT("/projects/:project_id/lots/:lot_id", h.Lot.Update)
+				adminCollaborator.DELETE("/projects/:project_id/lots/:lot_id", h.Lot.Delete)
+
+				// Branding (admin and collaborator)
+				adminCollaborator.PUT("/branding", h.Branding.Update)
+				adminCollaborator.POST("/branding/logo", h.Branding.UploadLogo)
+				adminCollaborator.DELETE("/branding/logo", h.Branding.DeleteLogo)
+
+				// General settings (admin and collaborator)
+				adminCollaborator.PUT("/settings", h.Settings.Update)
+
+				// Financing bank registry (admin and collaborator)
+				adminCollaborator.GET("/banks", h.Bank.Index)
+				adminCollaborator.POST("/banks", h.Bank.Create)
+				adminCollaborator.PATCH("/banks/:id", h.Bank.Update)
+				adminCollaborator.DELETE("/banks/:id", h.Bank.Delete)
+
+				// Project media (admin and collaborator)
+				adminCollaborator.GET("/projects/:project_id/drawings", h.Media.ListDrawings)
+				adminCollaborator.POST("/projects/:project_id/drawings", h.Media.UploadDrawings)
+				adminCollaborator.PATCH("/drawings/:drawing_id", h.Media.UpdateDrawing)
+				adminCollaborator.DELETE("/drawings/:drawing_id", h.Media.DeleteDrawing)
+				adminCollaborator.POST("/projects/:project_id/photos", h.Media.UploadProjectPhotos)
+				adminCollaborator.GET("/projects/:project_id/photos", h.Media.ListProjectPhotos)
+				adminCollaborator.PATCH("/project-photos/:photo_id", h.Media.UpdateProjectPhoto)
+				adminCollaborator.DELETE("/project-photos/:photo_id", h.Media.DeleteProjectPhoto)
+				adminCollaborator.POST("/projects/:project_id/lots/:lot_id/photos", h.Media.UploadLotPhotos)
+				adminCollaborator.GET("/projects/:project_id/lots/:lot_id/photos", h.Media.ListLotPhotos)
+				adminCollaborator.PATCH("/photos/:photo_id", h.Media.UpdateLotPhoto)
+				adminCollaborator.DELETE("/photos/:photo_id", h.Media.DeleteLotPhoto)
+
+				// Project payment instructions (admin and collaborator)
+				adminCollaborator.GET("/projects/:project_id/payment-instructions", h.Instructions.Index)
+				adminCollaborator.POST("/projects/:project_id/payment-instructions", h.Instructions.Create)
+				adminCollaborator.PATCH("/projects/:project_id/payment-instructions/:instruction_id", h.Instructions.Update)
+				adminCollaborator.DELETE("/projects/:project_id/payment-instructions/:instruction_id", h.Instructions.Delete)
+
+				// Identity-document upload for a contract (admin and
+				// collaborator); listing stays in the staff read group.
+				adminCollaborator.POST("/contracts/:guid/identity_documents", h.IdentityDocument.UploadForContract)
+			}
+
+			// User data access (Admin, Collaborator, Seller, or Owner)
 			userData := protected.Group("/users/:user_id")
 			userData.Use(middleware.RequireAdminSellerOrOwner())
 			{
@@ -463,18 +520,65 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 				userData.GET("/balance_pdf", h.User.BalancePDF)
 			}
 
-			// Seller + Admin routes (viewing and managing sales)
+			// Staff read routes (admin, collaborator, seller). Sellers keep their
+			// list/create restrictions: the users handler forces role=user on
+			// the list and only allows creating customers.
+			staff := protected.Group("")
+			staff.Use(middleware.RequireRole(models.RoleAdmin, models.RoleCollaborator, models.RoleSeller))
+			{
+				// Users list, statistics and creation.
+				staff.GET("/users", h.User.Index)
+				staff.GET("/users/stats", h.User.Stats)
+				staff.POST("/users", h.User.Create)
+
+				// Active sellers for reservation assignment and seller pickers.
+				staff.GET("/sellers", h.Seller.Index)
+
+				// Contract viewing.
+				staff.GET("/contracts", h.Contract.Index)
+				staff.GET("/contracts/stats", h.Contract.GetStats)
+				staff.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id", h.Contract.Show)
+				staff.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id/ledger", h.Contract.Ledger)
+
+				// Identity documents of the applicant. Sellers reach them only
+				// for the contracts in their scope; admins and collaborators
+				// read every record. The check lives in the handler.
+				staff.GET("/users/:user_id/identity_documents", h.IdentityDocument.ListByUser)
+				staff.GET("/contracts/:guid/identity_documents", h.IdentityDocument.ListByContract)
+				staff.GET("/contracts/:guid/legacy_documents/:document_id/content", h.IdentityDocument.LegacyContent)
+
+				// Payment viewing.
+				staff.GET("/payments", h.Payment.Index)
+				staff.GET("/payments/statistics", h.Payment.Statistics)
+				staff.GET("/payments/stats", h.Payment.Stats)
+				staff.GET("/payments/:payment_id", h.Payment.Show)
+				staff.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments", h.Payment.IndexByContract)
+				staff.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments/:payment_id", h.Payment.ShowByContract)
+
+				// Project/Lot viewing.
+				staff.GET("/projects", h.Project.Index)
+				staff.GET("/projects/:project_id", h.Project.Show)
+				staff.GET("/projects/:project_id/lots", h.Lot.Index)
+				staff.GET("/projects/:project_id/lots/:lot_id", h.Lot.Show)
+
+				// Non-commission reports (the commissions reports stay in the
+				// sellerAdmin group below).
+				staff.GET("/reports/operations_export", h.ReportExport.Operations)
+				staff.GET("/reports/overdue_export", h.ReportExport.Overdue)
+				staff.GET("/reports/income_flow_export", h.ReportExport.IncomeFlow)
+				staff.GET("/reports/user_balance_pdf", h.Report.UserBalancePDF)
+				staff.GET("/reports/user_promise_contract_pdf", h.Report.UserPromiseContractPDF)
+				staff.GET("/reports/user_rescission_contract_pdf", h.Report.UserRescissionContractPDF)
+				staff.GET("/reports/user_information_pdf", h.Report.UserInformationPDF)
+				staff.GET("/reports/customer_record_pdf", h.Report.CustomerRecordPDF)
+			}
+
+			// Seller + Admin routes (seller workspace). Audits, analytics and
+			// commission reads keep their existing admin/seller access, which
+			// also keeps collaborators out.
 			sellerAdmin := protected.Group("")
 			sellerAdmin.Use(middleware.RequireRole("admin", "seller"))
 			{
-				// User viewing (seller/admin can list all users) and creation
-				sellerAdmin.GET("/users", h.User.Index)
-				sellerAdmin.GET("/users/stats", h.User.Stats)
-				sellerAdmin.POST("/users", h.User.Create)
-
-				// Active sellers for reservation assignment.
-				sellerAdmin.GET("/sellers", h.Seller.Index)
-
 				// Seller assignment inbox.
 				sellerAdmin.GET("/assignments/pending", h.Assignment.Pending)
 				sellerAdmin.POST("/assignments/:id/accept", h.Assignment.Accept)
@@ -501,38 +605,6 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 				sellerAdmin.POST("/historical_sales/:id/evidence", h.HistoricalSale.UploadEvidence)
 				sellerAdmin.GET("/historical_sales/:id/evidence", h.HistoricalSale.DownloadEvidence)
 
-				// Contract viewing (seller can view all contracts)
-				sellerAdmin.GET("/contracts", h.Contract.Index)
-				sellerAdmin.GET("/contracts/stats", h.Contract.GetStats)
-				sellerAdmin.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id", h.Contract.Show)
-				sellerAdmin.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id/ledger", h.Contract.Ledger)
-
-				// Identity documents of the applicant (admin and seller). The
-				// seller reaches them only for the contracts it created or
-				// that are assigned to it and accepted; the check happens in
-				// the handler with the same predicate the contract listing
-				// uses. The contract is addressed by GUID because the
-				// /contracts/:guid tree already exists.
-				sellerAdmin.GET("/users/:user_id/identity_documents", h.IdentityDocument.ListByUser)
-				sellerAdmin.GET("/contracts/:guid/identity_documents", h.IdentityDocument.ListByContract)
-				sellerAdmin.POST("/contracts/:guid/identity_documents", h.IdentityDocument.UploadForContract)
-				sellerAdmin.GET("/contracts/:guid/legacy_documents/:document_id/content", h.IdentityDocument.LegacyContent)
-
-				// Payment viewing (seller can view all payments)
-				sellerAdmin.GET("/payments", h.Payment.Index)
-				sellerAdmin.GET("/payments/statistics", h.Payment.Statistics)
-				sellerAdmin.GET("/payments/stats", h.Payment.Stats)
-				sellerAdmin.GET("/payments/:payment_id", h.Payment.Show)
-
-				sellerAdmin.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments", h.Payment.IndexByContract)
-				sellerAdmin.GET("/projects/:project_id/lots/:lot_id/contracts/:contract_id/payments/:payment_id", h.Payment.ShowByContract)
-
-				// Project/Lot viewing (seller can view all)
-				sellerAdmin.GET("/projects", h.Project.Index)
-				sellerAdmin.GET("/projects/:project_id", h.Project.Show)
-				sellerAdmin.GET("/projects/:project_id/lots", h.Lot.Index)
-				sellerAdmin.GET("/projects/:project_id/lots/:lot_id", h.Lot.Show)
-
 				// Analytics (seller can view analytics)
 				analytics := sellerAdmin.Group("/analytics")
 				{
@@ -542,17 +614,9 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 					analytics.GET("/sellers", h.Analytics.Sellers)
 				}
 
-				// Reports (seller can generate reports)
-				sellerAdmin.GET("/reports/operations_export", h.ReportExport.Operations)
+				// Commission reports and the seller dashboard.
 				sellerAdmin.GET("/reports/commissions_export", h.ReportExport.Commissions)
-				sellerAdmin.GET("/reports/overdue_export", h.ReportExport.Overdue)
-				sellerAdmin.GET("/reports/income_flow_export", h.ReportExport.IncomeFlow)
 				sellerAdmin.GET("/reports/commissions", h.Report.Commissions)
-				sellerAdmin.GET("/reports/user_balance_pdf", h.Report.UserBalancePDF)
-				sellerAdmin.GET("/reports/user_promise_contract_pdf", h.Report.UserPromiseContractPDF)
-				sellerAdmin.GET("/reports/user_rescission_contract_pdf", h.Report.UserRescissionContractPDF)
-				sellerAdmin.GET("/reports/user_information_pdf", h.Report.UserInformationPDF)
-				sellerAdmin.GET("/reports/customer_record_pdf", h.Report.CustomerRecordPDF)
 				sellerAdmin.GET("/dashboard/seller", h.Report.SellerDashboard)
 
 				// Audits (seller can view audit logs)
@@ -560,7 +624,8 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 			}
 
 			// All authenticated users (personal data access)
-			// Profile update: admin or profile owner only (sellers cannot update other users' profiles)
+			// Profile update: admin, collaborator or profile owner (the handler
+			// enforces the administrator/self target policy for collaborators).
 			protected.PUT("/users/:user_id", middleware.RequireAdminOrOwner(), h.User.Update)
 			// User can change their own password
 			protected.PATCH("/users/:user_id/change_password", h.User.ChangePassword)
@@ -598,20 +663,23 @@ func setupRouter(h *handlers.Handlers, cfg *config.Config) *gin.Engine {
 func scheduleJobs(worker *jobs.Worker, svcs *services.Services, backfillRunner *backfills.Runner, backfillRegistry *backfills.Registry) {
 	// Run pending data backfills asynchronously so they never delay the HTTP
 	// server. Each task is recorded in backfill_runs and skipped after a
-	// successful run.
+	// successful run. The advisory lock keeps a second replica from running the
+	// same pending tasks while the first one is still working.
 	worker.EnqueueAsync(func(ctx context.Context) error {
-		for _, result := range backfillRunner.RunPending(ctx, backfillRegistry) {
-			if result.Err != nil {
-				logger.Error("Backfill failed", "task", result.Task.Name, "version", result.Task.Version, "error", result.Err)
-				continue
+		return worker.WithJobLock("startup_backfill", func() error {
+			for _, result := range backfillRunner.RunPending(ctx, backfillRegistry) {
+				if result.Err != nil {
+					logger.Error("Backfill failed", "task", result.Task.Name, "version", result.Task.Version, "error", result.Err)
+					continue
+				}
+				if result.Skipped {
+					logger.Debug("Backfill already completed", "task", result.Task.Name, "version", result.Task.Version)
+					continue
+				}
+				logger.Info("Backfill completed", "task", result.Task.Name, "version", result.Task.Version, "rows", result.Run.RowsAffected)
 			}
-			if result.Skipped {
-				logger.Debug("Backfill already completed", "task", result.Task.Name, "version", result.Task.Version)
-				continue
-			}
-			logger.Info("Backfill completed", "task", result.Task.Name, "version", result.Task.Version, "rows", result.Run.RowsAffected)
-		}
-		return nil
+			return nil
+		})
 	})
 
 	// Use ScheduleEveryImmediate(Jitter) so jobs run once soon after startup

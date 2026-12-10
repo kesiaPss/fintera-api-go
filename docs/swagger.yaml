@@ -67,7 +67,7 @@ definitions:
       seller_id:
         description: |-
           SellerID registers the client in that seller's portfolio instead of the
-          caller's. Admin only: the seller clients page sends it on "Nuevo cliente".
+          caller's. Admins and collaborators use it on "Nuevo cliente".
         type: integer
     required:
     - email
@@ -160,6 +160,8 @@ definitions:
     properties:
       bank_credit_status:
         type: string
+      bank_id:
+        type: integer
       bank_name:
         type: string
       down_payment:
@@ -205,6 +207,29 @@ definitions:
     - code
     - email
     type: object
+  handlers.adjustConditionsRequest:
+    properties:
+      down_payment_percent:
+        type: number
+      lot_price:
+        type: number
+      payment_term:
+        type: integer
+      reserve_amount:
+        type: number
+    type: object
+  handlers.bankRequest:
+    properties:
+      active:
+        example: true
+        type: boolean
+      name:
+        example: BAC Credomatic
+        type: string
+      reference_down_payment_percent:
+        example: 10
+        type: number
+    type: object
   handlers.brandingUpdateRequest:
     properties:
       app_name:
@@ -222,6 +247,51 @@ definitions:
       theme_secondary_dark:
         type: string
     type: object
+  handlers.financingPreviewPayment:
+    properties:
+      amount:
+        type: number
+      description:
+        type: string
+      due_date:
+        type: string
+      payment_type:
+        type: string
+    type: object
+  handlers.financingPreviewResponse:
+    properties:
+      payments:
+        items:
+          $ref: '#/definitions/handlers.financingPreviewPayment'
+        type: array
+      summary:
+        $ref: '#/definitions/handlers.financingPreviewSummary'
+    type: object
+  handlers.financingPreviewSummary:
+    properties:
+      down_payment:
+        type: number
+      due_day:
+        type: integer
+      financed:
+        type: number
+      financing_type:
+        type: string
+      list_price:
+        type: number
+      monthly:
+        type: number
+      payment_count:
+        type: integer
+      price:
+        type: number
+      prima_balance:
+        type: number
+      reserve:
+        type: number
+      term:
+        type: integer
+    type: object
   handlers.generalSettingsUpdateRequest:
     properties:
       bank_payment_due_months:
@@ -232,6 +302,10 @@ definitions:
         type: string
       default_locale:
         type: string
+      direct_financing_markup_percent:
+        type: number
+      down_payment_default_percent:
+        type: number
       down_payment_due_days:
         type: integer
       down_payment_due_days_with_reservation:
@@ -265,6 +339,8 @@ definitions:
       reservation_min_amount:
         type: number
       reservation_min_percent:
+        type: number
+      reservation_target_amount:
         type: number
       support_email:
         type: string
@@ -367,6 +443,8 @@ definitions:
         type: number
       bank_credit_status:
         type: string
+      bank_id:
+        type: integer
       bank_name:
         type: string
       closed_at:
@@ -540,6 +618,8 @@ definitions:
         type: number
       bank_credit_status:
         type: string
+      bank_id:
+        type: integer
       bank_name:
         type: string
       cancellation_notes:
@@ -615,6 +695,8 @@ definitions:
           $ref: '#/definitions/models.PaymentResponse'
         type: array
       payment_term:
+        type: integer
+      payments_in_review:
         type: integer
       project_address:
         type: string
@@ -842,6 +924,10 @@ definitions:
         type: string
       authorization_number:
         type: string
+      bank_id:
+        type: integer
+      bank_name:
+        type: string
       collection_note:
         type: string
       contract_guid:
@@ -949,6 +1035,10 @@ definitions:
         type: integer
       authorization_number:
         type: string
+      bank_id:
+        type: integer
+      bank_name:
+        type: string
       collection_note:
         type: string
       contract:
@@ -1001,6 +1091,10 @@ definitions:
       approver:
         type: string
       authorization_number:
+        type: string
+      bank_id:
+        type: integer
+      bank_name:
         type: string
       collection_note:
         type: string
@@ -1094,6 +1188,12 @@ definitions:
         type: string
       description:
         type: string
+      direct_financing_markup_percent:
+        description: |-
+          DirectFinancingMarkupPercent snapshots the deployment markup when the
+          project is created. Existing projects keep 0 so their contracts do not
+          change price.
+        type: number
       guid:
         type: string
       id:
@@ -1148,6 +1248,8 @@ definitions:
         type: string
       description:
         type: string
+      direct_financing_markup_percent:
+        type: number
       guid:
         type: string
       id:
@@ -1976,6 +2078,132 @@ paths:
       summary: Refresh Token
       tags:
       - Auth
+  /banks:
+    get:
+      description: Admin catalog of every financing bank, active or deactivated (admin
+        and collaborator).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List banks
+      tags:
+      - Banks
+    post:
+      consumes:
+      - application/json
+      description: Add a financing bank with its reference down-payment percentage
+        (admin and collaborator).
+      parameters:
+      - description: Bank data
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.bankRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Create bank
+      tags:
+      - Banks
+  /banks/{id}:
+    delete:
+      description: Deactivate a financing bank. Banks referenced by contracts are
+        kept and the request is rejected (admin and collaborator).
+      parameters:
+      - description: Bank ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Delete bank
+      tags:
+      - Banks
+    patch:
+      consumes:
+      - application/json
+      description: Edit a financing bank; omitted fields keep their stored value (admin
+        and collaborator).
+      parameters:
+      - description: Bank ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Bank data
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.bankRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Update bank
+      tags:
+      - Banks
   /branding:
     get:
       description: Get the global application branding (public)
@@ -2297,6 +2525,14 @@ paths:
         in: query
         name: status
         type: string
+      - description: 'Filter by financing type: direct, bank or cash'
+        in: query
+        name: financing_type
+        type: string
+      - description: Filter by bank or financier name (partial, case-insensitive)
+        in: query
+        name: bank_name
+        type: string
       - description: 'Admin only: restrict to one seller''s contracts'
         in: query
         name: seller_id
@@ -2488,6 +2724,60 @@ paths:
       summary: Preview Contract Commission Payout
       tags:
       - Contracts
+  /contracts/{guid}/conditions:
+    patch:
+      consumes:
+      - application/json
+      description: Recalculate the negotiated lot price and prima of an approved or
+        signed contract and regenerate only its unpaid schedule rows (Admin). Paid
+        rows and the reservation are preserved; the change is audited.
+      parameters:
+      - description: Contract GUID
+        in: path
+        name: guid
+        required: true
+        type: string
+      - description: Negotiated price, prima, reservation and term
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.adjustConditionsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Adjust Contract Conditions
+      tags:
+      - Contracts
   /contracts/{guid}/identity_documents:
     get:
       consumes:
@@ -2676,12 +2966,18 @@ paths:
       consumes:
       - application/json
       description: 'Get contract statistics: status counts plus active outstanding
-        and overdue amounts. Admins may scope them to one seller with seller_id.'
+        and overdue amounts. Admins and collaborators may scope them to one seller
+        with seller_id.'
       parameters:
-      - description: 'Admin only: scope the counts to one seller''s contracts'
+      - description: 'Admin or collaborator only: scope the counts to one seller''s
+          contracts'
         in: query
         name: seller_id
         type: integer
+      - description: 'Filter the counts by financing type: direct, bank or cash'
+        in: query
+        name: financing_type
+        type: string
       produces:
       - application/json
       responses:
@@ -3384,6 +3680,10 @@ paths:
         in: query
         name: overdue_bucket
         type: string
+      - description: Filter by the registry bank that originated the receipt
+        in: query
+        name: bank_id
+        type: integer
       - description: Search by applicant name, email, phone, identity, payment description,
           lot, project, or contract id/guid
         in: query
@@ -3521,6 +3821,14 @@ paths:
       - description: Bank reference / authorization number
         in: formData
         name: reference
+        type: string
+      - description: Registry bank that originated the payment
+        in: formData
+        name: bank_id
+        type: integer
+      - description: Free-text bank when it is not in the registry (1-120 characters)
+        in: formData
+        name: bank_name
         type: string
       - description: Optional collection note
         in: formData
@@ -4246,37 +4554,6 @@ paths:
       summary: Update Contract
       tags:
       - Contracts
-  /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/approve:
-    post:
-      consumes:
-      - application/json
-      description: Approve a pending contract (Admin)// @Tags Contracts
-      parameters:
-      - description: Contract ID
-        in: path
-        name: contract_id
-        required: true
-        type: integer
-      - description: Project ID
-        in: path
-        name: project_id
-        required: true
-        type: integer
-      - description: Lot ID
-        in: path
-        name: lot_id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/models.ContractResponse'
-      security:
-      - BearerAuth: []
-      summary: Approve Contract
   /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/cancel:
     post:
       consumes:
@@ -5044,13 +5321,27 @@ paths:
       summary: Download project import template
       tags:
       - Projects
+  /public/banks:
+    get:
+      description: Public catalog of the active financing banks ordered by name.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: List active banks
+      tags:
+      - Public Catalog
   /public/financing/preview:
     get:
       description: Payment schedule a plan would generate, computed by the same code
         that builds the real schedule (no auth). Rejects plans the pricing policy
         would refuse, with the same error codes as contract creation.
       parameters:
-      - description: Lot price
+      - description: Lot list price (the server applies the project markup)
         in: query
         name: price
         required: true
@@ -5059,7 +5350,7 @@ paths:
         in: query
         name: reserve
         type: number
-      - description: Total down payment, reservation included
+      - description: Total down payment, reservation included (bank_id overrides it)
         in: query
         name: down_payment
         type: number
@@ -5072,6 +5363,16 @@ paths:
         in: query
         name: financing_type
         type: string
+      - description: Project numeric id or GUID whose direct markup is applied (direct
+          plans only)
+        in: query
+        name: project_id
+        type: string
+      - description: Registry bank whose reference percentage fixes the prima (bank
+          plans only)
+        in: query
+        name: bank_id
+        type: integer
       - description: Balance due date for bank/cash plans (YYYY-MM-DD)
         in: query
         name: max_payment_date
@@ -5082,8 +5383,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/handlers.financingPreviewResponse'
         "400":
           description: Bad Request
           schema:
@@ -5887,7 +6187,7 @@ paths:
         in: query
         name: search_term
         type: string
-      - description: Filter by role
+      - description: Filter by role (admin, collaborator, seller, user)
         in: query
         name: role
         type: string
@@ -5921,7 +6221,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create a new user
+      description: Create a new user. Admins may create any role; collaborators may
+        create user, seller and collaborator accounts; sellers may create only users.
       parameters:
       - description: User Data
         in: body
@@ -6004,8 +6305,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: 'Update user details (admin: any field; owner: full_name, phone,
-        address, locale, identity, rtn, email_notifications only)'
+      description: Update user details. Admins may change any field. Collaborators
+        may edit non-administrator profiles but cannot change roles, reset passwords
+        or target administrators. Owners may edit their own profile fields.
       parameters:
       - description: User ID
         in: path
@@ -6669,7 +6971,7 @@ paths:
       - Users
   /users/stats:
     get:
-      description: Count active users grouped by role.
+      description: Count active users grouped by role, including collaborators.
       produces:
       - application/json
       responses:

@@ -22,7 +22,7 @@ Run from the repository root.
 
 ```bash
 make deps          # go mod download + tidy
-make tools         # install air, swag, migrate, golangci-lint, gosec
+make tools         # install air, swag, migrate, golangci-lint (gosec comes from go.mod tool directive)
 make build         # build bin/api
 make run           # build and run
 make dev           # hot reload with air (LOG_FILE=trace.log make dev keeps a file copy)
@@ -30,7 +30,7 @@ make test          # go test -v ./...
 make test-cover    # coverage report
 make fmt           # go fmt ./...
 make lint          # golangci-lint run
-make security      # gosec ./...
+make security      # go tool gosec ./... (version pinned in go.mod/go.sum)
 make migrate-up    # apply migrations (needs DATABASE_URL)
 make migrate-down  # roll back one migration
 make seed          # run SQL seeds
@@ -203,8 +203,11 @@ Applied migrations are immutable. Add the next numbered pair. Seeds live in
 
 ## Known gotchas
 
-- Background jobs are in-process and are not persisted across restarts;
-  multiple replicas duplicate scheduled work.
+- Background jobs are in-process and are not persisted across restarts. Each
+  scheduled tick takes a Postgres advisory lock keyed by job name, so multiple
+  replicas run a given job once per tick (the losing replica logs a skip);
+  jobs still must be idempotent, because a crash between completion and
+  unlock reruns the tick.
 - Local storage is not shared across replicas and may not survive redeploys
   without a persistent volume.
 - `POST /projects/:project_id/approve` is a placeholder.

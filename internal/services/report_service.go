@@ -643,7 +643,7 @@ func (s *ReportService) GenerateUserBalancePDF(ctx context.Context, userID uint)
 		}
 	}
 
-	data := s.prepareBalancePDFData(user, details, time.Now())
+	data := s.prepareBalancePDFData(user, details, models.BusinessNow())
 	data.Brand = s.appName(ctx)
 	return buildBalancePDF(data)
 }

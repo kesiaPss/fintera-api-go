@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds all application configuration
@@ -31,9 +32,24 @@ type Config struct {
 
 	// Background Workers
 	WorkerCount int
+	// JobTimeout bounds each background job. A job still running at the
+	// deadline is cancelled through its context and counted as failed.
+	JobTimeout time.Duration
+	// AsyncQueueSize bounds the pending fire-and-forget jobs. When the queue is
+	// full, new jobs are dropped with a warning instead of spawning unbounded
+	// goroutines.
+	AsyncQueueSize int
 
 	// CORS
 	AllowedOrigins []string
+
+	// TrustedProxies lists the proxy CIDRs/addresses in front of the API
+	// (comma-separated TRUSTED_PROXIES). Gin derives ClientIP() from
+	// X-Forwarded-For only for peers in this list; when empty, the TCP peer is
+	// the client identity, so per-IP rate limits cannot be spoofed by forged
+	// headers. Deployments behind a proxy (e.g. Railway) must set it, or every
+	// client shares the proxy's bucket.
+	TrustedProxies []string
 
 	// General
 	AppURL    string
@@ -69,7 +85,10 @@ func Load() (*Config, error) {
 		StoragePath:              getEnv("STORAGE_PATH", "./storage"),
 		MaxJSONBodyBytes:         getEnvAsInt64("MAX_JSON_BODY_BYTES", 2097152), // 2 MiB
 		WorkerCount:              getEnvAsInt("WORKER_COUNT", 5),
+		JobTimeout:               getEnvAsDuration("JOB_TIMEOUT", 15*time.Minute),
+		AsyncQueueSize:           getEnvAsInt("ASYNC_QUEUE_SIZE", 200),
 		AllowedOrigins:           getEnvAsSlice("ALLOWED_ORIGINS", []string{"*"}),
+		TrustedProxies:           getEnvAsList("TRUSTED_PROXIES"),
 		AppURL:                   getEnv("APP_URL", "https://fintera.securexapp.com"),
 		PortalURL:                getEnv("PORTAL_URL", "https://portal.fintera.app"),
 		ResendAPIKey:             getEnv("RESEND_API_KEY", ""),
@@ -96,6 +115,15 @@ func Load() (*Config, error) {
 	// Set default JWT secret for development
 	if cfg.JWTSecret == "" {
 		cfg.JWTSecret = "dev-secret-change-in-production"
+	}
+
+	// A zero or negative duration would disable the job deadline; keep the
+	// documented default instead. The queue needs room for at least one job.
+	if cfg.JobTimeout <= 0 {
+		cfg.JobTimeout = 15 * time.Minute
+	}
+	if cfg.AsyncQueueSize <= 0 {
+		cfg.AsyncQueueSize = 200
 	}
 
 	return cfg, nil
@@ -148,6 +176,20 @@ func getEnvAsBool(key string, defaultValue bool) bool {
 	return value
 }
 
+// getEnvAsDuration reads an environment variable as a Go duration string
+// (for example "15m", "30s"). Unset or invalid values keep the default.
+func getEnvAsDuration(key string, defaultValue time.Duration) time.Duration {
+	valueStr := getEnv(key, "")
+	if valueStr == "" {
+		return defaultValue
+	}
+	value, err := time.ParseDuration(valueStr)
+	if err != nil {
+		return defaultValue
+	}
+	return value
+}
+
 // getEnvAsSlice reads an environment variable as comma-separated slice
 func getEnvAsSlice(key string, defaultValue []string) []string {
 	valueStr := getEnv(key, "")
@@ -155,4 +197,25 @@ func getEnvAsSlice(key string, defaultValue []string) []string {
 		return defaultValue
 	}
 	return strings.Split(valueStr, ",")
+}
+
+// getEnvAsList reads an environment variable as a comma-separated list,
+// trimming each entry and dropping empty ones. An unset or empty variable
+// yields nil.
+func getEnvAsList(key string) []string {
+	valueStr := getEnv(key, "")
+	if valueStr == "" {
+		return nil
+	}
+	parts := strings.Split(valueStr, ",")
+	list := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			list = append(list, trimmed)
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	return list
 }

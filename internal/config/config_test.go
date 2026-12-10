@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func unsetenv(t *testing.T, key string) {
@@ -18,7 +19,7 @@ func TestLoad(t *testing.T) {
 	// List of environment variables used by the config package
 	envVars := []string{
 		"PORT", "ENVIRONMENT", "DATABASE_URL", "JWT_SECRET", "JWT_EXPIRATION_HOURS",
-		"STORAGE_PATH", "WORKER_COUNT", "ALLOWED_ORIGINS", "APP_URL",
+		"STORAGE_PATH", "WORKER_COUNT", "JOB_TIMEOUT", "ASYNC_QUEUE_SIZE", "ALLOWED_ORIGINS", "TRUSTED_PROXIES", "APP_URL",
 		"RESEND_API_KEY", "FROM_EMAIL", "ENABLE_EMAIL_NOTIFICATIONS",
 		"ROLLBAR_TOKEN", "ROLLBAR_ENVIRONMENT", "ROLLBAR_CODE_VERSION", "ROLLBAR_SERVER_ROOT",
 		"DEFAULT_EMAIL", "DEFAULT_PASSWORD",
@@ -324,5 +325,75 @@ func TestHelpers(t *testing.T) {
 		if val := getEnvAsSlice(key, defaultSlice); !reflect.DeepEqual(val, expected) {
 			t.Errorf("expected %v, got %v", expected, val)
 		}
+	})
+}
+
+func TestLoadTrustedProxies(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+
+	t.Run("unset yields no trusted proxies", func(t *testing.T) {
+		t.Setenv("TRUSTED_PROXIES", "")
+		unsetenv(t, "TRUSTED_PROXIES")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.TrustedProxies != nil {
+			t.Errorf("expected nil TrustedProxies, got %v", cfg.TrustedProxies)
+		}
+	})
+
+	t.Run("parses, trims and drops empty entries", func(t *testing.T) {
+		t.Setenv("TRUSTED_PROXIES", " 10.0.0.0/8, 192.168.0.0/16 ,, ")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := []string{"10.0.0.0/8", "192.168.0.0/16"}
+		if !reflect.DeepEqual(cfg.TrustedProxies, expected) {
+			t.Errorf("expected TrustedProxies %v, got %v", expected, cfg.TrustedProxies)
+		}
+	})
+}
+
+func TestLoadJobSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+
+	check := func(t *testing.T, wantTimeout time.Duration, wantQueue int) {
+		t.Helper()
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.JobTimeout != wantTimeout {
+			t.Errorf("expected JobTimeout %v, got %v", wantTimeout, cfg.JobTimeout)
+		}
+		if cfg.AsyncQueueSize != wantQueue {
+			t.Errorf("expected AsyncQueueSize %d, got %d", wantQueue, cfg.AsyncQueueSize)
+		}
+	}
+
+	t.Run("defaults", func(t *testing.T) {
+		unsetenv(t, "JOB_TIMEOUT")
+		unsetenv(t, "ASYNC_QUEUE_SIZE")
+		check(t, 15*time.Minute, 200)
+	})
+
+	t.Run("overrides", func(t *testing.T) {
+		t.Setenv("JOB_TIMEOUT", "30s")
+		t.Setenv("ASYNC_QUEUE_SIZE", "42")
+		check(t, 30*time.Second, 42)
+	})
+
+	t.Run("invalid values fall back", func(t *testing.T) {
+		t.Setenv("JOB_TIMEOUT", "not-a-duration")
+		t.Setenv("ASYNC_QUEUE_SIZE", "not-a-number")
+		check(t, 15*time.Minute, 200)
+	})
+
+	t.Run("non-positive values keep the defaults", func(t *testing.T) {
+		t.Setenv("JOB_TIMEOUT", "0s")
+		t.Setenv("ASYNC_QUEUE_SIZE", "0")
+		check(t, 15*time.Minute, 200)
 	})
 }

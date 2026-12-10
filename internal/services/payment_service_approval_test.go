@@ -103,33 +103,6 @@ func TestPaymentService_ApproveBlocksReservationWithoutApprovedContract(t *testi
 	paymentRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
 }
 
-func TestPaymentService_ApprovePaymentWithLedgerBlocksReservationWithoutApprovedContract(t *testing.T) {
-	ctx := context.Background()
-
-	paymentRepo := new(mockPaymentRepo)
-	contractRepo := new(mockContractRepo)
-	ledgerRepo := new(mockLedgerRepo)
-	service := &PaymentService{repo: paymentRepo, contractRepo: contractRepo, ledgerRepo: ledgerRepo}
-
-	paymentRepo.On("FindByID", ctx, uint(12)).Return(&models.Payment{
-		ID:          12,
-		ContractID:  7,
-		Amount:      500,
-		Status:      models.PaymentStatusPending,
-		PaymentType: models.PaymentTypeReservation,
-	}, nil)
-	contractRepo.On("FindByID", ctx, uint(7)).Return(&models.Contract{
-		ID:     7,
-		Status: models.ContractStatusSubmitted,
-	}, nil)
-
-	err := service.ApprovePaymentWithLedger(ctx, 12, 500)
-
-	assert.ErrorIs(t, err, ErrContractNotApproved)
-	paymentRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
-	ledgerRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
-}
-
 func TestPaymentService_UpdateReceiptClearsRejectionReason(t *testing.T) {
 	ctx := context.Background()
 
@@ -153,7 +126,7 @@ func TestPaymentService_UpdateReceiptClearsRejectionReason(t *testing.T) {
 			*p.DocumentPath == "receipts/2026/11/new.pdf"
 	})).Return(nil)
 
-	err := service.UpdateReceipt(ctx, 5, "receipts/2026/11/new.pdf", PaymentReceiptDetails{}, 0)
+	err := service.UpdateReceipt(ctx, 5, "receipts/2026/11/new.pdf", PaymentReceiptDetails{BankName: "Banco del Pacífico"}, 0)
 
 	assert.NoError(t, err)
 	paymentRepo.AssertExpectations(t)
@@ -190,8 +163,38 @@ func TestPaymentService_UpdateReceiptStoresCollectionDetails(t *testing.T) {
 		PaymentMethod:       models.PaymentMethodTransfer,
 		PaymentDate:         &paymentDate,
 		Note:                "Pago parcial",
+		BankName:            "Banco del Pacífico",
 	}, 0)
 
 	assert.NoError(t, err)
 	paymentRepo.AssertExpectations(t)
+}
+
+// TestPaymentService_ApproveRejectsCancelledContract covers the guard added
+// with the cancellation concurrency change: a payment whose contract was
+// cancelled can never be approved (even if a stale receipt flipped its status
+// back to submitted).
+func TestPaymentService_ApproveRejectsCancelledContract(t *testing.T) {
+	ctx := context.Background()
+
+	paymentRepo := new(mockPaymentRepo)
+	contractRepo := new(mockContractRepo)
+	service := &PaymentService{repo: paymentRepo, contractRepo: contractRepo}
+
+	paymentRepo.On("FindByID", ctx, uint(21)).Return(&models.Payment{
+		ID:          21,
+		ContractID:  9,
+		PaymentType: models.PaymentTypeInstallment,
+		Status:      models.PaymentStatusSubmitted,
+		Amount:      1000,
+		Contract: models.Contract{
+			ID:     9,
+			Status: models.ContractStatusCancelled,
+		},
+	}, nil)
+
+	_, err := service.Approve(ctx, 21, 0, 0, 1000, 3, "", "test")
+
+	assert.ErrorIs(t, err, ErrContractNotPayable)
+	paymentRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
 }

@@ -55,7 +55,9 @@ Useful URLs:
 ## Capturing logs to a file
 
 Dev logs go to stdout, so a busy terminal truncates and scrolls away the lines
-you need. `LOG_FILE` writes a second copy of every structured record:
+you need. In local runs, `LOG_FILE` writes a second copy of every structured
+record (it is ignored when `ENVIRONMENT=production`, where records only go to
+stdout for the platform collector):
 
 ```bash
 LOG_FILE=trace.log make dev    # or make run, or go run ./cmd/api
@@ -78,13 +80,16 @@ Source: `internal/config/config.go`.
 | `ENVIRONMENT` | `development` | `production` enables Gin release mode and JSON logs |
 | `LOG_FORMAT` | JSON | `text` switches to human-readable logs (local use) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Routine SQL and per-run job completions log at `debug`; set `debug` to see them |
-| `LOG_FILE` | unset | Path that receives a copy of every record in addition to stdout, e.g. `LOG_FILE=trace.log make dev`. Created if missing, appended across restarts; an unusable path warns on stderr and keeps stdout logging |
+| `LOG_FILE` | unset | Local runs only: path that receives a copy of every record in addition to stdout, e.g. `LOG_FILE=trace.log make dev`. Ignored when `ENVIRONMENT=production` (a single warning is logged). Created if missing, appended across restarts; an unusable path warns on stderr and keeps stdout logging |
 | `DATABASE_URL` | — | **Required** PostgreSQL URL |
 | `JWT_SECRET` | dev fallback | Required in production |
 | `JWT_EXPIRATION_HOURS` | `24` | JWT lifetime |
 | `STORAGE_PATH` | `./storage` | Local upload root |
 | `MAX_JSON_BODY_BYTES` | `2097152` | Max JSON request body in bytes (multipart uploads exempt) |
 | `WORKER_COUNT` | `5` | Background worker consumers |
+| `JOB_TIMEOUT` | `15m` | Deadline for each background job; a job still running at the deadline is cancelled via its context and counted as failed |
+| `ASYNC_QUEUE_SIZE` | `200` | Pending fire-and-forget jobs; when full, new jobs are dropped with a log warning instead of spawning goroutines |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs/addresses in front of the API. For a request from one of them the rate limiter prefers `X-Real-IP` (then `X-Forwarded-For`) as the client identity; unset means forwarding headers are ignored and the TCP peer is the key. Railway: use `0.0.0.0/0,::/0` when the service is only reachable through its public edge |
 | `ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
 | `APP_URL` | `https://fintera.securexapp.com` | Used in internal/admin email links |
 | `PORTAL_URL` | `https://portal.fintera.app` | Customer portal origin for email deep links (`/reserva/:guid/seguimiento`, `/mis-reservas`) |
@@ -110,7 +115,7 @@ For step-by-step Resend setup (local test inbox, staging and production), see
 | Command | Description |
 | --- | --- |
 | `make deps` | `go mod download` + `go mod tidy` |
-| `make tools` | Install `air`, `swag`, `migrate`, `golangci-lint`, `gosec` |
+| `make tools` | Install `air`, `swag`, `migrate`, `golangci-lint` (`gosec` comes from the `go.mod` tool directive) |
 | `make build` | Build `bin/api` |
 | `make run` | Build and run `bin/api` |
 | `make dev` | Hot reload with `air` (add `LOG_FILE=path` for a file copy) |
@@ -118,7 +123,7 @@ For step-by-step Resend setup (local test inbox, staging and production), see
 | `make test-cover` | Coverage profile + HTML report |
 | `make fmt` | `go fmt ./...` |
 | `make lint` | `golangci-lint run` |
-| `make security` | `gosec ./...` |
+| `make security` | `go tool gosec ./...` (version pinned in `go.mod`/`go.sum`) |
 | `make migrate-up` | Apply all migrations |
 | `make migrate-down` | Roll back one migration |
 | `make migrate-create` | Prompt for a name and create a migration pair |

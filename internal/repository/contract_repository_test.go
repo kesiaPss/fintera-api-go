@@ -11,6 +11,7 @@ import (
 	"github.com/sjperalta/fintera-api/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestContractRepository_FindActiveByLot(t *testing.T) {
@@ -89,7 +90,7 @@ func TestContractRepository_GetStats(t *testing.T) {
 		WithArgs(models.LotStatusReserved).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-	stats, err := repo.GetStats(context.Background(), 0)
+	stats, err := repo.GetStats(context.Background(), 0, "")
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(11), stats.Total)
@@ -139,6 +140,40 @@ func TestContractRepository_LoadNextPayments_QueryError(t *testing.T) {
 		WillReturnError(assert.AnError)
 
 	err := repo.loadNextPayments(context.Background(), []models.Contract{{ID: 7}})
+
+	require.ErrorIs(t, err, assert.AnError)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_LoadPaymentsInReview(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db).(*contractRepository)
+
+	contracts := []models.Contract{{ID: 7}, {ID: 8}, {ID: 9}}
+
+	mock.ExpectQuery(`SELECT contract_id, COUNT\(\*\) AS count FROM "payments" WHERE contract_id IN \(\$1,\$2,\$3\) AND status = \$4 AND \(document_path IS NOT NULL AND document_path <> ''\) GROUP BY "contract_id"`).
+		WithArgs(uint(7), uint(8), uint(9), models.PaymentStatusSubmitted).
+		WillReturnRows(sqlmock.NewRows([]string{"contract_id", "count"}).
+			AddRow(7, 2).
+			AddRow(8, 1))
+
+	err := repo.loadPaymentsInReview(context.Background(), contracts)
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, contracts[0].PaymentsInReview)
+	assert.Equal(t, 1, contracts[1].PaymentsInReview)
+	assert.Zero(t, contracts[2].PaymentsInReview, "contracts without receipts stay at zero")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_LoadPaymentsInReview_QueryError(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db).(*contractRepository)
+
+	mock.ExpectQuery(`SELECT contract_id, COUNT\(\*\) AS count FROM "payments"`).
+		WillReturnError(assert.AnError)
+
+	err := repo.loadPaymentsInReview(context.Background(), []models.Contract{{ID: 7}})
 
 	require.ErrorIs(t, err, assert.AnError)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -268,6 +303,28 @@ func TestPaymentRepository_ListProjectAndSellerScopeJoinSQL(t *testing.T) {
 	// Empty page: preloads are skipped, so exactly two queries run.
 	mock.ExpectQuery(`SELECT payments\.\* FROM "payments" JOIN contracts AS rep_c ON rep_c\.id = payments\.contract_id JOIN lots AS rep_l ON rep_l\.id = rep_c\.lot_id.*\(rep_c\.seller_id = \$2 OR rep_c\.creator_id = \$3\).*AND rep_l\.project_id = \$4`).
 		WithArgs(models.PaymentStatusPaid, "12", "12", "7", sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	payments, total, err := repo.List(context.Background(), query)
+
+	require.NoError(t, err)
+	assert.Empty(t, payments)
+	assert.Equal(t, int64(0), total)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPaymentRepository_ListFiltersByBankID(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewPaymentRepository(db)
+
+	query := NewListQuery()
+	query.Filters["bank_id"] = "9"
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "payments" WHERE payments\.bank_id = \$1`).
+		WithArgs("9").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`SELECT payments\.\* FROM "payments" WHERE payments\.bank_id = \$1`).
+		WithArgs("9", sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	payments, total, err := repo.List(context.Background(), query)
@@ -683,6 +740,32 @@ func TestContractRepository_ListAdminSellerScope(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestContractRepository_ListFinancingFilters(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	// Bank listings can be narrowed to the modality and to the bank the
+	// customer named. The name is a partial, case-insensitive match.
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "contracts" WHERE contracts\.financing_type = \$1 AND contracts\.bank_name ILIKE \$2`).
+		WithArgs(models.FinancingTypeBank, "%Atlántida%").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`FROM "contracts" WHERE contracts\.financing_type = \$1 AND contracts\.bank_name ILIKE \$2 ORDER BY contracts\.created_at DESC LIMIT \$3`).
+		WithArgs(models.FinancingTypeBank, "%Atlántida%", 20).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "status"}))
+
+	query := &ContractQuery{ListQuery: &ListQuery{Page: 1, PerPage: 20, Filters: map[string]string{
+		"financing_type": models.FinancingTypeBank,
+		"bank_name":      "Atlántida",
+	}}}
+
+	contracts, total, err := repo.List(context.Background(), query)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), total)
+	assert.Empty(t, contracts)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 // The contracts KPI row must agree with a seller-filtered table, so every
 // contract-derived aggregate carries the same scope predicate the list uses.
 // sqlmock matches by regexp search, so the fragment is asserted without the
@@ -720,7 +803,7 @@ func TestContractRepository_GetStatsScopedToSeller(t *testing.T) {
 		WithArgs(models.LotStatusReserved).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-	stats, err := repo.GetStats(context.Background(), 4)
+	stats, err := repo.GetStats(context.Background(), 4, "")
 
 	require.NoError(t, err)
 	// The only status group returned is the seller's two approved contracts.
@@ -731,4 +814,87 @@ func TestContractRepository_GetStatsScopedToSeller(t *testing.T) {
 	assert.Equal(t, float64(100), stats.Overdue)
 	assert.Equal(t, int64(1), stats.ReservationsWithoutContract)
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// When the list is narrowed by financing type the KPI row uses the same
+// predicate; the reservations-without-contract count stays global.
+func TestContractRepository_GetStatsFiltersByFinancingType(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	mock.ExpectQuery(`SELECT status, count\(\*\) as count FROM "contracts" WHERE contracts\.financing_type = \$1 GROUP BY "status"`).
+		WithArgs(models.FinancingTypeBank).
+		WillReturnRows(sqlmock.NewRows([]string{"status", "count"}).
+			AddRow(models.ContractStatusApproved, 4))
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "contracts" WHERE active = \$1 AND contracts\.financing_type = \$2`).
+		WithArgs(true, models.FinancingTypeBank).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(4))
+
+	mock.ExpectQuery(`FROM "payments" JOIN contracts ON contracts\.id = payments\.contract_id WHERE contracts\.active = \$1 AND payments\.status IN \(\$2,\$3\) AND contracts\.financing_type = \$4`).
+		WithArgs(true, models.PaymentStatusPending, models.PaymentStatusSubmitted, models.FinancingTypeBank).
+		WillReturnRows(sqlmock.NewRows([]string{"coalesce"}).AddRow(900))
+
+	mock.ExpectQuery(`as total, COUNT\(\*\) as count FROM "payments" JOIN contracts ON contracts\.id = payments\.contract_id WHERE contracts\.active = \$1 AND payments\.status = \$2 AND payments\.due_date < CURRENT_DATE AND contracts\.financing_type = \$3`).
+		WithArgs(true, models.PaymentStatusPending, models.FinancingTypeBank).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "count"}).AddRow(300, 2))
+
+	mock.ExpectQuery(`SELECT count\(\*\) FROM "lots" WHERE status = \$1 AND NOT EXISTS`).
+		WithArgs(models.LotStatusReserved).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	stats, err := repo.GetStats(context.Background(), 0, models.FinancingTypeBank)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), stats.Total)
+	assert.Equal(t, int64(4), stats.Approved)
+	assert.Equal(t, int64(4), stats.Active)
+	assert.Equal(t, float64(900), stats.PendingBalance)
+	assert.Equal(t, float64(300), stats.Overdue)
+	assert.Equal(t, int64(1), stats.ReservationsWithoutContract)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestContractRepository_UpdateBalanceTouchesOnlyBalance guards the lost-update
+// fix: the balance refresh must write only the balance column (plus the
+// auto-managed updated_at), never the whole row.
+func TestContractRepository_UpdateBalanceTouchesOnlyBalance(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	mock.ExpectExec(`UPDATE "contracts" SET "balance"=\$1,"updated_at"=\$2 WHERE id = \$3`).
+		WithArgs(-1250.5, sqlmock.AnyArg(), uint(9)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	require.NoError(t, repo.UpdateBalance(context.Background(), 9, -1250.5))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContractRepository_UpdateBalanceMissingContract(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	mock.ExpectExec(`UPDATE "contracts" SET "balance"=\$1,"updated_at"=\$2 WHERE id = \$3`).
+		WithArgs(10.0, sqlmock.AnyArg(), uint(404)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	err := repo.UpdateBalance(context.Background(), 404, 10.0)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestContractRepository_UpdateCloseTouchesOnlyCloseColumns guards the same
+// lost-update fix for the close transition: only status, closed_at, active
+// (plus the auto-managed updated_at) may be written.
+func TestContractRepository_UpdateCloseTouchesOnlyCloseColumns(t *testing.T) {
+	db, mock := setupMockDB(t)
+	repo := NewContractRepository(db)
+
+	closedAt := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	mock.ExpectExec(`UPDATE "contracts" SET "active"=\$1,"closed_at"=\$2,"status"=\$3,"updated_at"=\$4 WHERE id = \$5`).
+		WithArgs(false, closedAt, models.ContractStatusClosed, sqlmock.AnyArg(), uint(9)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	require.NoError(t, repo.UpdateClose(context.Background(), 9, closedAt))
+	require.NoError(t, mock.ExpectationsWereMet())
 }

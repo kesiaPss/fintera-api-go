@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ type ContractService struct {
 	assignmentSvc   *AssignmentService
 	commissionSvc   *CommissionService
 	identityDocSvc  *IdentityDocumentService
+	bankSvc         *BankService
 	runInTx         repository.TransactionRunner
 }
 
@@ -108,6 +110,22 @@ func (s *ContractService) WithRepositories(repos *repository.Repositories) *Cont
 func (s *ContractService) SetIdentityDocumentService(identity *IdentityDocumentService) {
 	s.identityDocSvc = identity
 
+}
+
+// SetBankService wires the financing bank registry. Keeping it as a setter
+// preserves the constructor used by focused unit tests.
+func (s *ContractService) SetBankService(bank *BankService) {
+	s.bankSvc = bank
+}
+
+// ResolveActiveBank returns an active registry bank, or ErrBankNotFound /
+// ErrBankInactive. The handler uses it so create and update share the same
+// check as the service.
+func (s *ContractService) ResolveActiveBank(ctx context.Context, id uint) (*models.Bank, error) {
+	if s.bankSvc == nil {
+		return nil, ErrBankNotFound
+	}
+	return s.bankSvc.ResolveActive(ctx, id)
 }
 
 // ContractAssignmentInput carries the assignment-related reservation fields
@@ -490,9 +508,10 @@ func (s *ContractService) List(ctx context.Context, query *repository.ContractQu
 }
 
 // GetStats returns the contract KPIs. sellerID scopes them to one seller's book
-// for admin views; 0 keeps the whole portfolio.
-func (s *ContractService) GetStats(ctx context.Context, sellerID uint) (*repository.ContractStats, error) {
-	return s.repo.GetStats(ctx, sellerID)
+// for admin views; 0 keeps the whole portfolio. financingType, when set, keeps
+// only the contracts of that modality.
+func (s *ContractService) GetStats(ctx context.Context, sellerID uint, financingType string) (*repository.ContractStats, error) {
+	return s.repo.GetStats(ctx, sellerID, financingType)
 }
 
 func (s *ContractService) Create(ctx context.Context, contract *models.Contract, links ...models.ContractIdentityDocument) error {
@@ -514,9 +533,41 @@ func (s *ContractService) Create(ctx context.Context, contract *models.Contract,
 	// Create contract
 	// Amount comes from the request or the lot's effective price; the initial
 	// balance is the full debt, reduced as payments are approved.
-	if contract.Amount == nil || *contract.Amount == 0 {
+	amountProvided := contract.Amount != nil && *contract.Amount != 0
+	if !amountProvided {
 		price := lot.EffectivePrice()
 		contract.Amount = &price
+	}
+
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	// Direct financing carries the project markup; cash and bank keep the list
+	// price. A negotiated amount (sent explicitly) is already net.
+	if ft == models.FinancingTypeDirect && !amountProvided {
+		markedUp := ApplyDirectMarkup(*contract.Amount, lot.Project.DirectFinancingMarkupPercent)
+		contract.Amount = &markedUp
+	}
+
+	// A bank reservation references an active registry bank; the prima is fixed
+	// at its reference percentage and the name is derived from the registry.
+	if ft == models.FinancingTypeBank {
+		if contract.BankID == nil || *contract.BankID == 0 {
+			return ErrBankRequired
+		}
+		bank, err := s.ResolveActiveBank(ctx, *contract.BankID)
+		if err != nil {
+			return err
+		}
+		bankName := bank.Name
+		reference := bank.ReferenceDownPaymentPercent
+		prima := BankPrima(*contract.Amount, reference)
+		contract.BankID = &bank.ID
+		contract.BankName = &bankName
+		contract.BankReferencePercent = &reference
+		contract.DownPayment = &prima
+	} else {
+		contract.BankID = nil
+		contract.BankReferencePercent = nil
+		contract.BankName = nil
 	}
 
 	if err := ValidateContractPricing(contract); err != nil {
@@ -772,7 +823,7 @@ func (s *ContractService) UpdatePaymentDate(ctx context.Context, id uint, date t
 // approval). Existing payments are kept: the reservation payment created at
 // reservation time and any pending or settled payment of the same type are
 // never duplicated. It returns the reloaded contract.
-func (s *ContractService) RepairSchedule(ctx context.Context, id uint) (*models.Contract, error) {
+func (s *ContractService) RepairSchedule(ctx context.Context, id uint, actorID uint) (*models.Contract, error) {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -820,7 +871,12 @@ func (s *ContractService) RepairSchedule(ctx context.Context, id uint) (*models.
 		}
 	}
 
-	return s.repo.FindByIDWithDetails(ctx, contract.ID)
+	updated, err := s.repo.FindByIDWithDetails(ctx, contract.ID)
+	if err != nil {
+		return nil, err
+	}
+	logIgnoredError("write schedule repair audit log", s.auditSvc.Log(ctx, actorID, "REPAIR_SCHEDULE", "Contract", updated.ID, "Calendario de pagos reparado", "", ""))
+	return updated, nil
 }
 
 func (s *ContractService) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
@@ -890,7 +946,31 @@ func (s *ContractService) ResendAccountSetup(ctx context.Context, contractGUID s
 }
 
 // Approve approves a contract
-func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contract, error) {
+// ApproveConditionsInput carries the negotiated values an admin can apply while
+// approving a pending contract. Every field is optional.
+type ApproveConditionsInput struct {
+	LotPrice           *float64
+	DownPaymentPercent *float64
+	ReserveAmount      *float64
+	PaymentTerm        *int
+}
+
+// ErrReservationLocked blocks changing the reservation once its payment was
+// already paid or submitted for review.
+var ErrReservationLocked = errors.New("la reserva ya fue pagada o está en revisión; no se puede cambiar")
+
+// ApproveWithConditions applies negotiated values to a pending contract and
+// approves it in the same operation, so the schedule is generated with them.
+func (s *ContractService) ApproveWithConditions(ctx context.Context, id uint, actorID uint, input *ApproveConditionsInput) (*models.Contract, error) {
+	return s.approve(ctx, id, actorID, input)
+}
+
+// Approve keeps the direct approval path for callers that send no conditions.
+func (s *ContractService) Approve(ctx context.Context, id uint, actorID uint) (*models.Contract, error) {
+	return s.approve(ctx, id, actorID, nil)
+}
+
+func (s *ContractService) approve(ctx context.Context, id uint, actorID uint, input *ApproveConditionsInput) (*models.Contract, error) {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -900,6 +980,12 @@ func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contrac
 	// failure below must leave both the database and this snapshot pending.
 	if !contract.MayApprove() {
 		return nil, fmt.Errorf("cannot approve contract: contract cannot be approved in current state: %s", contract.Status)
+	}
+
+	if input != nil {
+		if err := s.applyApproveConditions(ctx, contract, input); err != nil {
+			return nil, err
+		}
 	}
 
 	// Set approval timestamp
@@ -969,6 +1055,16 @@ func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contrac
 			break
 		}
 	}
+	// A negotiated reservation applies to the payment created at reservation
+	// time; the generated schedule row is skipped below.
+	if input != nil && input.ReserveAmount != nil {
+		if err := s.rescheduleReservation(ctx, contract, existingPayments, *input.ReserveAmount); err != nil {
+			return nil, err
+		}
+		if *input.ReserveAmount > 0 {
+			hasReservation = true
+		}
+	}
 
 	// Create payments
 	for _, payment := range payments {
@@ -1030,25 +1126,24 @@ func (s *ContractService) Approve(ctx context.Context, id uint) (*models.Contrac
 		return s.emailSvc.SendContractApproved(ctx, contractForEmail, highlightAmount, firstPaymentDate)
 	})
 
-	// Audit log
-	// Assuming creator/approver ID is available in context or contract.CreatorID.
-	// For now, using ApplicantUserID as a fallback if CreatorID is nil, but ideally it should be the admin performing the action.
-	// Since Approve takes context, we might extract user from context if available in middleware, but for now we log the action on the contract.
-	userID := contract.ApplicantUserID
-	if contract.CreatorID != nil {
-		userID = *contract.CreatorID
-	}
+	// Audit log: the authenticated actor (admin or collaborator) is the one
+	// performing the approval, not the applicant or the creator.
 	contractAmount := 0.0
 	if contract.Amount != nil {
 		contractAmount = *contract.Amount
 	}
-	logIgnoredError("write contract approve audit log", s.auditSvc.Log(ctx, userID, "APPROVE", "Contract", contract.ID,
-		fmt.Sprintf("Contrato aprobado. Lote: %s, Precio: %.2f", contract.Lot.Name, contractAmount), "", ""))
+	approveDetail := fmt.Sprintf("Contrato aprobado. Lote: %s, Precio: %.2f", contract.Lot.Name, contractAmount)
+	if input != nil {
+		approveDetail += fmt.Sprintf(", Prima: %.2f, Reserva: %.2f, Plazo: %d",
+			floatValue(contract.DownPayment), floatValue(contract.ReserveAmount), contract.PaymentTerm)
+	}
+	logIgnoredError("write contract approve audit log", s.auditSvc.Log(ctx, actorID, "APPROVE", "Contract", contract.ID,
+		approveDetail, "", ""))
 
 	return contract, nil
 }
 
-func (s *ContractService) Reject(ctx context.Context, id uint, reason string) (*models.Contract, error) {
+func (s *ContractService) Reject(ctx context.Context, id uint, reason string, actorID uint) (*models.Contract, error) {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1091,14 +1186,14 @@ func (s *ContractService) Reject(ctx context.Context, id uint, reason string) (*
 	})
 
 	// Audit log
-	logIgnoredError("write contract reject audit log", s.auditSvc.Log(ctx, contract.ApplicantUserID, "REJECT", "Contract", contract.ID,
+	logIgnoredError("write contract reject audit log", s.auditSvc.Log(ctx, actorID, "REJECT", "Contract", contract.ID,
 		fmt.Sprintf("Contrato rechazado. Razón: %s", reason), "", ""))
 
 	return contract, nil
 }
 
 // DeleteRejected deletes a rejected contract and releases the lot so it can be reserved again. Only allowed when status is rejected.
-func (s *ContractService) DeleteRejected(ctx context.Context, id uint) error {
+func (s *ContractService) DeleteRejected(ctx context.Context, id uint, actorID uint) error {
 	contract, err := s.repo.FindByIDWithDetails(ctx, id)
 	if err != nil {
 		return err
@@ -1123,7 +1218,7 @@ func (s *ContractService) DeleteRejected(ctx context.Context, id uint) error {
 		logIgnoredError("release lot after deleting rejected contract", s.lotRepo.Update(ctx, lot))
 	}
 
-	logIgnoredError("write contract delete audit log", s.auditSvc.Log(ctx, contract.ApplicantUserID, "DELETE", "Contract", contract.ID,
+	logIgnoredError("write contract delete audit log", s.auditSvc.Log(ctx, actorID, "DELETE", "Contract", contract.ID,
 		fmt.Sprintf("Contrato rechazado eliminado. Lote %d liberado para nueva reserva", contract.LotID), "", ""))
 	return nil
 }
@@ -1136,8 +1231,40 @@ const SystemActorID uint = 0
 // ledger to zero. Pending/submitted payments are marked cancelled so collection
 // jobs stop picking them up; paid payments stay untouched and are refunded in
 // the ledger.
+//
+// The whole operation runs in one transaction with the contract row locked
+// before the FSM check, so a concurrent payment approval either waits for the
+// cancellation or is rejected against the cancelled state, and a failure in any
+// step rolls the cancellation back.
 func (s *ContractService) Cancel(ctx context.Context, id uint, note string, actorID uint) (*models.Contract, error) {
-	contract, err := s.repo.FindByIDWithDetails(ctx, id)
+	if s.runInTx == nil {
+		// Focused unit tests build the service without a runner; run the same
+		// logic directly against the wired repositories.
+		return s.cancelCore(ctx, id, note, actorID, false)
+	}
+	var updated *models.Contract
+	err := s.runInTx(ctx, func(repos *repository.Repositories) error {
+		txService := s.WithRepositories(repos)
+		var err error
+		updated, err = txService.cancelCore(ctx, id, note, actorID, true)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// cancelCore performs the cancellation writes. When locking is set, the
+// contract row is loaded FOR UPDATE so the FSM check observes committed state.
+func (s *ContractService) cancelCore(ctx context.Context, id uint, note string, actorID uint, locking bool) (*models.Contract, error) {
+	var contract *models.Contract
+	var err error
+	if locking {
+		contract, err = s.repo.FindByIDWithDetailsForUpdate(ctx, id)
+	} else {
+		contract, err = s.repo.FindByIDWithDetails(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1261,9 +1388,56 @@ func (s *ContractService) Cancel(ctx context.Context, id uint, note string, acto
 	return contract, nil
 }
 
-// Close closes a contract when balance is paid off
+// Close closes a contract when balance is paid off.
+//
+// The close runs in one transaction with the contract row locked before the
+// balance check and the FSM transition, so a cancellation that committed first
+// is observed (and the close is rejected) instead of being overwritten. The
+// write is column-targeted (status, closed_at, active) and never saves the
+// whole row.
 func (s *ContractService) Close(ctx context.Context, id uint) (*models.Contract, error) {
-	contract, err := s.repo.FindByIDWithDetails(ctx, id)
+	var closed *models.Contract
+	if s.runInTx == nil {
+		// Focused unit tests build the service without a runner.
+		var err error
+		closed, err = s.closeCore(ctx, id, false)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.runInTx(ctx, func(repos *repository.Repositories) error {
+			txService := s.WithRepositories(repos)
+			var err error
+			closed, err = txService.closeCore(ctx, id, true)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	// Notify user after commit, so async readers never observe a half-closed
+	// contract.
+	s.worker.EnqueueAsync(func(ctx context.Context) error {
+		return s.notificationSvc.NotifyUser(ctx, closed.ApplicantUserID,
+			"Contrato completado",
+			"¡Felicidades! Tu contrato ha sido completado",
+			models.NotificationTypeContractApproved)
+	})
+
+	return closed, nil
+}
+
+// closeCore performs the close transition on the given (possibly
+// transaction-scoped) service. When locking is set, the row is loaded FOR
+// UPDATE so the balance check and the FSM transition observe committed state.
+func (s *ContractService) closeCore(ctx context.Context, id uint, locking bool) (*models.Contract, error) {
+	var contract *models.Contract
+	var err error
+	if locking {
+		contract, err = s.repo.FindByIDWithDetailsForUpdate(ctx, id)
+	} else {
+		contract, err = s.repo.FindByIDWithDetails(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1289,7 +1463,7 @@ func (s *ContractService) Close(ctx context.Context, id uint) (*models.Contract,
 	contract.ClosedAt = &now
 	contract.Active = false
 
-	if err := s.repo.Update(ctx, contract); err != nil {
+	if err := s.repo.UpdateClose(ctx, contract.ID, now); err != nil {
 		return nil, err
 	}
 
@@ -1299,14 +1473,6 @@ func (s *ContractService) Close(ctx context.Context, id uint) (*models.Contract,
 		lot.Status = models.LotStatusFullyPaid
 		logIgnoredError("mark lot fully paid", s.lotRepo.Update(ctx, lot))
 	}
-
-	// Notify user
-	s.worker.EnqueueAsync(func(ctx context.Context) error {
-		return s.notificationSvc.NotifyUser(ctx, contract.ApplicantUserID,
-			"Contrato completado",
-			"¡Felicidades! Tu contrato ha sido completado",
-			models.NotificationTypeContractApproved)
-	})
 
 	// Audit log
 	logIgnoredError("write contract close audit log", s.auditSvc.Log(ctx, contract.ApplicantUserID, "CLOSE", "Contract", contract.ID,
@@ -1487,75 +1653,45 @@ func (s *ContractService) CreatePrepaymentRequest(ctx context.Context, contractG
 // CapitalRepayment applies a capital repayment to the contract, reducing the
 // pending obligations from the end of the schedule and settling the terminal
 // balance when the repayment covers it.
+//
+// The outstanding-debt guard is a check-then-act, so the whole flow runs in one
+// transaction with the contract row locked: two concurrent repayments can never
+// both see the same outstanding balance and over-credit the ledger.
 func (s *ContractService) CapitalRepayment(ctx context.Context, id uint, amount float64, actorID uint, ip, userAgent string) error {
 	if amount <= 0 {
 		return fmt.Errorf("repayment amount must be greater than 0")
 	}
 
-	// 1. Fetch contract with details (including payments)
-	contract, err := s.repo.FindByIDWithDetails(ctx, id)
-	if err != nil {
-		return fmt.Errorf("failed to load contract: %w", err)
+	var contract *models.Contract
+	if s.runInTx == nil {
+		// Focused unit tests: same logic, without the enclosing transaction.
+		loaded, err := s.repo.FindByIDWithDetails(ctx, id)
+		if err != nil {
+			return fmt.Errorf("failed to load contract: %w", err)
+		}
+		if err := s.capitalRepaymentCore(ctx, loaded, amount); err != nil {
+			return err
+		}
+		contract = loaded
+	} else {
+		if err := s.runInTx(ctx, func(repos *repository.Repositories) error {
+			txService := s.WithRepositories(repos)
+			loaded, err := txService.repo.FindByIDWithDetailsForUpdate(ctx, id)
+			if err != nil {
+				return fmt.Errorf("failed to load contract: %w", err)
+			}
+			if err := txService.capitalRepaymentCore(ctx, loaded, amount); err != nil {
+				return err
+			}
+			contract = loaded
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 
-	// Check contract is approved
-	if contract.Status != models.ContractStatusApproved {
-		return fmt.Errorf("can only apply capital repayment to approved contracts")
-	}
-
-	// The ledger is authoritative: never credit more than the outstanding debt
-	// or the schedule and the balance would disagree.
-	balance, err := s.ledgerRepo.CalculateBalance(ctx, contract.ID)
-	if err != nil {
-		return fmt.Errorf("failed to calculate balance: %w", err)
-	}
-	outstanding := -balance
-	if outstanding <= capitalRepaymentEpsilon {
-		return fmt.Errorf("el contrato no tiene saldo pendiente")
-	}
-	if amount > outstanding+capitalRepaymentEpsilon {
-		return fmt.Errorf("el abono no puede superar el saldo pendiente de L%.2f", outstanding)
-	}
-
-	// 2. Create Payment record for the repayment (to show in schedule/history)
-	now := time.Now()
-	repaymentDescription := fmt.Sprintf("Abono a Capital: L%.2f", amount)
-	repaymentPayment := &models.Payment{
-		ContractID:  contract.ID,
-		Amount:      amount,
-		PaidAmount:  &amount,
-		PaymentDate: &now,
-		Status:      models.PaymentStatusPaid,
-		PaymentType: models.PaymentTypeCapitalRepayment,
-		Description: &repaymentDescription,
-		ApprovedAt:  &now,
-		DueDate:     now, // Using now as due date for recording purposes
-	}
-	if err := s.paymentRepo.Create(ctx, repaymentPayment); err != nil {
-		return fmt.Errorf("failed to create repayment payment record: %w", err)
-	}
-
-	// 3. Create prepayment ledger entry (credit) and link to payment
-	prepaymentEntry := &models.ContractLedgerEntry{
-		ContractID:  contract.ID,
-		PaymentID:   &repaymentPayment.ID,
-		Amount:      amount, // Positive (payment/credit)
-		Description: repaymentDescription,
-		EntryType:   models.EntryTypePrepayment,
-		EntryDate:   now,
-	}
-	if err := s.ledgerRepo.Create(ctx, prepaymentEntry); err != nil {
-		return fmt.Errorf("failed to create ledger entry: %w", err)
-	}
-
-	// 4. Distribute the repayment over the pending obligations. Future
-	// installments are removed or reduced, while the full balance (cash/bank
-	// contracts) is marked as paid once covered.
-	if _, err := applyCapitalToSchedule(ctx, s.paymentRepo, contract.ID, repaymentPayment.ID, amount); err != nil {
-		return err
-	}
-
-	// 5. Update contract balance and lot status if needed
+	// 5. Update contract balance and lot status if needed (post-commit async,
+	// so async readers never observe a half-applied repayment).
 	s.worker.EnqueueAsync(func(ctx context.Context) error {
 		// Calculate current balance
 		balance, err := s.ledgerRepo.CalculateBalance(ctx, contract.ID)
@@ -1583,6 +1719,69 @@ func (s *ContractService) CapitalRepayment(ctx context.Context, id uint, amount 
 	// 6. Audit log
 	logIgnoredError("write capital repayment audit log", s.auditSvc.Log(ctx, actorID, "CAPITAL_REPAYMENT", "Contract", contract.ID,
 		fmt.Sprintf("Abono a capital de L%.2f aplicado al contrato #%d", amount, contract.ID), ip, userAgent))
+
+	return nil
+}
+
+// capitalRepaymentCore performs the guards and writes of a capital repayment
+// on the given (possibly transaction-scoped) service.
+func (s *ContractService) capitalRepaymentCore(ctx context.Context, contract *models.Contract, amount float64) error {
+	// Check contract is approved
+	if contract.Status != models.ContractStatusApproved {
+		return fmt.Errorf("can only apply capital repayment to approved contracts")
+	}
+
+	// The ledger is authoritative: never credit more than the outstanding debt
+	// or the schedule and the balance would disagree.
+	balance, err := s.ledgerRepo.CalculateBalance(ctx, contract.ID)
+	if err != nil {
+		return fmt.Errorf("failed to calculate balance: %w", err)
+	}
+	outstanding := -balance
+	if outstanding <= capitalRepaymentEpsilon {
+		return fmt.Errorf("el contrato no tiene saldo pendiente")
+	}
+	if amount > outstanding+capitalRepaymentEpsilon {
+		return fmt.Errorf("el abono no puede superar el saldo pendiente de L%.2f", outstanding)
+	}
+
+	// Create Payment record for the repayment (to show in schedule/history)
+	now := time.Now()
+	repaymentDescription := fmt.Sprintf("Abono a Capital: L%.2f", amount)
+	repaymentPayment := &models.Payment{
+		ContractID:  contract.ID,
+		Amount:      amount,
+		PaidAmount:  &amount,
+		PaymentDate: &now,
+		Status:      models.PaymentStatusPaid,
+		PaymentType: models.PaymentTypeCapitalRepayment,
+		Description: &repaymentDescription,
+		ApprovedAt:  &now,
+		DueDate:     now, // Using now as due date for recording purposes
+	}
+	if err := s.paymentRepo.Create(ctx, repaymentPayment); err != nil {
+		return fmt.Errorf("failed to create repayment payment record: %w", err)
+	}
+
+	// Create prepayment ledger entry (credit) and link to payment
+	prepaymentEntry := &models.ContractLedgerEntry{
+		ContractID:  contract.ID,
+		PaymentID:   &repaymentPayment.ID,
+		Amount:      amount, // Positive (payment/credit)
+		Description: repaymentDescription,
+		EntryType:   models.EntryTypePrepayment,
+		EntryDate:   now,
+	}
+	if err := s.ledgerRepo.Create(ctx, prepaymentEntry); err != nil {
+		return fmt.Errorf("failed to create ledger entry: %w", err)
+	}
+
+	// Distribute the repayment over the pending obligations. Future
+	// installments are removed or reduced, while the full balance (cash/bank
+	// contracts) is marked as paid once covered.
+	if _, err := applyCapitalToSchedule(ctx, s.paymentRepo, contract.ID, repaymentPayment.ID, amount); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -1644,4 +1843,395 @@ func (s *ContractService) ReleaseUnpaidReservations(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// ContractConditionsInput carries the negotiated lot price and prima percentage
+// an admin agreed with the client after approval.
+type ContractConditionsInput struct {
+	LotPrice           float64
+	DownPaymentPercent float64
+	ReserveAmount      *float64
+	PaymentTerm        *int
+	ActorID            uint
+}
+
+// Adjustment guards. The review guard keeps a receipt awaiting approval from
+// being discarded by a regeneration; the state guard mirrors the UI sheet.
+var (
+	ErrConditionsState        = errors.New("solo se pueden ajustar las condiciones de un contrato aprobado o firmado")
+	ErrPaymentsInReview       = errors.New("el contrato tiene pagos pendientes de revisión; resuélvelos antes de ajustar las condiciones")
+	ErrInvalidConditionsPrice = errors.New("el precio del lote debe ser mayor que cero")
+)
+
+// AdjustConditions recalculates the negotiated price and prima of an approved
+// or signed contract and regenerates only its unpaid schedule rows. Paid rows
+// and the reservation row survive, the ledger records the price difference and
+// one audit entry names the negotiation. Everything commits in one transaction.
+func (s *ContractService) AdjustConditions(ctx context.Context, guid string, input ContractConditionsInput) (*models.Contract, error) {
+	if s.runInTx == nil {
+		return nil, ErrAssignmentTransactionUnavailable
+	}
+	var updated *models.Contract
+	err := s.runInTx(ctx, func(repos *repository.Repositories) error {
+		txService := s.WithRepositories(repos)
+		var txErr error
+		updated, txErr = txService.adjustConditionsLocked(ctx, guid, input)
+		return txErr
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return updated, nil
+}
+
+// adjustConditionsLocked runs every write through the tx-scoped clone, so the
+// audit service it inherits already shares the transaction.
+func (s *ContractService) adjustConditionsLocked(ctx context.Context, guid string, input ContractConditionsInput) (*models.Contract, error) {
+	contract, err := s.repo.FindByGUIDWithDetailsForUpdate(ctx, guid)
+	if err != nil {
+		return nil, err
+	}
+	status := strings.ToLower(strings.TrimSpace(contract.Status))
+	if status != models.ContractStatusApproved && status != models.ContractStatusSigned {
+		return nil, ErrConditionsState
+	}
+	if input.LotPrice <= 0 {
+		return nil, ErrInvalidConditionsPrice
+	}
+	if err := s.ensureBankReference(ctx, contract); err != nil {
+		return nil, err
+	}
+
+	payments, err := s.paymentRepo.FindByContract(ctx, contract.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range payments {
+		if payments[i].Status == models.PaymentStatusSubmitted {
+			return nil, ErrPaymentsInReview
+		}
+	}
+
+	oldAmount := floatValue(contract.Amount)
+	oldPrima := floatValue(contract.DownPayment)
+	oldReserve := floatValue(contract.ReserveAmount)
+	oldTerm := contract.PaymentTerm
+
+	reserve := oldReserve
+	if input.ReserveAmount != nil {
+		reserve = roundCents(*input.ReserveAmount)
+	}
+	term := oldTerm
+	if input.PaymentTerm != nil {
+		term = *input.PaymentTerm
+	}
+	if input.ReserveAmount != nil && math.Abs(reserve-oldReserve) > moneyTolerance {
+		for i := range payments {
+			if payments[i].PaymentType != models.PaymentTypeReservation {
+				continue
+			}
+			if payments[i].Status == models.PaymentStatusPaid ||
+				payments[i].Status == models.PaymentStatusSubmitted {
+				return nil, ErrReservationLocked
+			}
+		}
+	}
+
+	bankFixed := strings.EqualFold(contract.FinancingType, models.FinancingTypeBank) &&
+		contract.BankID != nil && contract.BankReferencePercent != nil
+	prima := roundCents(input.LotPrice * input.DownPaymentPercent / 100)
+	if bankFixed {
+		reference := *contract.BankReferencePercent
+		if math.Abs(input.DownPaymentPercent-reference) > moneyTolerance {
+			return nil, pricingError(
+				PricingErrDownPaymentPercentFixedByBank,
+				fmt.Sprintf("la prima del banco está fijada en %.2f%% del precio", reference),
+				map[string]any{"bank_reference_percent": reference},
+			)
+		}
+		prima = BankPrima(input.LotPrice, reference)
+	}
+	candidate := *contract
+	candidate.Amount = &input.LotPrice
+	candidate.DownPayment = &prima
+	if input.ReserveAmount != nil {
+		candidate.ReserveAmount = &reserve
+	}
+	if input.PaymentTerm != nil {
+		candidate.PaymentTerm = term
+	}
+	if err := ValidateContractPricing(&candidate); err != nil {
+		return nil, err
+	}
+
+	changed := math.Abs(oldAmount-input.LotPrice) > moneyTolerance ||
+		math.Abs(oldPrima-prima) > moneyTolerance ||
+		(input.ReserveAmount != nil && math.Abs(reserve-oldReserve) > moneyTolerance) ||
+		(input.PaymentTerm != nil && term != oldTerm)
+	if !changed {
+		return s.repo.FindByGUIDWithDetails(ctx, guid)
+	}
+
+	contract.Amount = &input.LotPrice
+	contract.DownPayment = &prima
+	contract.ReserveAmount = &reserve
+	contract.PaymentTerm = term
+	if err := s.repo.Update(ctx, contract); err != nil {
+		return nil, err
+	}
+
+	// The reservation row is kept; only an unpaid one changes its amount.
+	if input.ReserveAmount != nil && math.Abs(reserve-oldReserve) > moneyTolerance {
+		if err := s.rescheduleReservation(ctx, contract, payments, reserve); err != nil {
+			return nil, err
+		}
+	}
+
+	// The ledger is authoritative: a higher price adds debt (negative entry),
+	// a lower one releases it. The balance cache is recomputed from the ledger.
+	if delta := oldAmount - input.LotPrice; math.Abs(delta) > moneyTolerance {
+		entry := &models.ContractLedgerEntry{
+			ContractID:  contract.ID,
+			Amount:      delta,
+			Description: "Ajuste de condiciones negociadas",
+			EntryType:   models.EntryTypeAdjustment,
+			EntryDate:   models.BusinessNow(),
+		}
+		if err := s.ledgerRepo.Create(ctx, entry); err != nil {
+			return nil, fmt.Errorf("failed to write the conditions adjustment: %w", err)
+		}
+	}
+	balance, err := s.ledgerRepo.CalculateBalance(ctx, contract.ID)
+	if err != nil {
+		return nil, err
+	}
+	contract.Balance = &balance
+	if err := s.repo.Update(ctx, contract); err != nil {
+		return nil, err
+	}
+
+	regenerated, err := s.regenerateUnpaidSchedule(ctx, contract, payments)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.auditSvc != nil {
+		detail := fmt.Sprintf(
+			"Condiciones ajustadas: precio %.2f → %.2f, prima %.2f → %.2f (%.0f%%), reserva %.2f → %.2f, plazo %d → %d, %d pagos regenerados",
+			oldAmount, input.LotPrice, oldPrima, prima, input.DownPaymentPercent,
+			oldReserve, reserve, oldTerm, term, regenerated,
+		)
+		if err := s.auditSvc.Log(ctx, input.ActorID, "ADJUST_CONDITIONS", "Contract", contract.ID, detail, "", ""); err != nil {
+			return nil, err
+		}
+	}
+
+	return s.repo.FindByGUIDWithDetails(ctx, guid)
+}
+
+// rescheduleReservation keeps the reservation due date and updates its amount,
+// or removes the row when the negotiated reservation becomes zero.
+func (s *ContractService) rescheduleReservation(ctx context.Context, contract *models.Contract, payments []models.Payment, reserve float64) error {
+	for i := range payments {
+		payment := payments[i]
+		if payment.PaymentType != models.PaymentTypeReservation {
+			continue
+		}
+		if payment.Status == models.PaymentStatusPaid || payment.Status == models.PaymentStatusSubmitted {
+			return ErrReservationLocked
+		}
+		if reserve <= 0 {
+			return s.paymentRepo.Delete(ctx, payment.ID)
+		}
+		payment.Amount = reserve
+		return s.paymentRepo.Update(ctx, &payment)
+	}
+	if reserve <= 0 {
+		return nil
+	}
+	policy := models.SettingsPolicySnapshot()
+	row := &models.Payment{
+		ContractID:  contract.ID,
+		Amount:      reserve,
+		DueDate:     models.BusinessNow().AddDate(0, 0, policy.ReservationDueDays),
+		Status:      models.PaymentStatusPending,
+		PaymentType: models.PaymentTypeReservation,
+		Description: stringPtr("Pago de Reserva"),
+	}
+	return s.paymentRepo.Create(ctx, row)
+}
+
+// regenerateUnpaidSchedule deletes the unpaid non-reservation rows and reissues
+// them from the first unpaid due date the old plan had, amortizing what is still
+// owed after the paid rows. Paid rows and the reservation row are never touched.
+func (s *ContractService) regenerateUnpaidSchedule(ctx context.Context, contract *models.Contract, existing []models.Payment) (int, error) {
+	var anchor time.Time
+	var unpaid []models.Payment
+	paidInstallments := 0
+	paidInstallmentsAmount := 0.0
+	paidPrincipal := 0.0
+	paidDownPayment := false
+	for i := range existing {
+		payment := existing[i]
+		if payment.Status == models.PaymentStatusPaid {
+			switch payment.PaymentType {
+			case models.PaymentTypeInstallment:
+				paidInstallments++
+				paidInstallmentsAmount += payment.Amount
+			case models.PaymentTypeDownPayment, models.PaymentTypeFull:
+				paidPrincipal += payment.Amount
+				if payment.PaymentType == models.PaymentTypeDownPayment {
+					paidDownPayment = true
+				}
+			}
+			continue
+		}
+		if payment.Status == models.PaymentStatusCancelled ||
+			payment.PaymentType == models.PaymentTypeReservation {
+			continue
+		}
+		unpaid = append(unpaid, payment)
+		if anchor.IsZero() || payment.DueDate.Before(anchor) {
+			anchor = payment.DueDate
+		}
+	}
+	for i := range unpaid {
+		if err := s.paymentRepo.Delete(ctx, unpaid[i].ID); err != nil {
+			return 0, fmt.Errorf("failed to remove the unpaid schedule row: %w", err)
+		}
+	}
+
+	opts := RebuildUnpaidOptions{
+		PaidInstallments:       paidInstallments,
+		PaidInstallmentsAmount: paidInstallmentsAmount,
+		SkipPrimaBalance:       paidDownPayment,
+	}
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
+		pendingPrima := 0.0
+		if !paidDownPayment {
+			pendingPrima = floatValue(contract.DownPayment) - floatValue(contract.ReserveAmount)
+			if pendingPrima < 0 {
+				pendingPrima = 0
+			}
+		}
+		remaining := floatValue(contract.Amount) - floatValue(contract.ReserveAmount) - paidPrincipal - pendingPrima
+		if remaining < 0 {
+			remaining = 0
+		}
+		opts.BankRemaining = &remaining
+	} else if contract.PaymentTerm <= paidInstallments {
+		financed := floatValue(contract.Amount) - floatValue(contract.DownPayment) - paidInstallmentsAmount
+		if financed > moneyTolerance {
+			return 0, fmt.Errorf("el plazo debe ser mayor que las cuotas ya pagadas")
+		}
+	}
+
+	rows, err := s.paymentSchedule.RebuildUnpaid(contract, anchor, opts)
+	if err != nil {
+		return 0, fmt.Errorf("failed to regenerate the schedule: %w", err)
+	}
+	for i := range rows {
+		if err := s.paymentRepo.Create(ctx, &rows[i]); err != nil {
+			return 0, fmt.Errorf("failed to create the regenerated payment: %w", err)
+		}
+	}
+	return len(rows), nil
+}
+
+// ensureBankReference loads the registry percentage of a bank contract that
+// was created before pricing needed it. It accepts any existing bank, because
+// a contract keeps its fixed prima even if the bank was later deactivated.
+func (s *ContractService) ensureBankReference(ctx context.Context, contract *models.Contract) error {
+	if contract == nil || contract.BankID == nil || contract.BankReferencePercent != nil {
+		return nil
+	}
+	if s.bankSvc == nil {
+		return ErrBankNotFound
+	}
+	bank, err := s.bankSvc.Resolve(ctx, *contract.BankID)
+	if err != nil {
+		return err
+	}
+	reference := bank.ReferenceDownPaymentPercent
+	name := bank.Name
+	contract.BankReferencePercent = &reference
+	contract.BankName = &name
+	return nil
+}
+
+// applyApproveConditions overlays the negotiated values on a pending contract
+// and validates the result with the same pricing policy used everywhere else.
+func (s *ContractService) applyApproveConditions(ctx context.Context, contract *models.Contract, input *ApproveConditionsInput) error {
+	if input == nil {
+		return nil
+	}
+	if err := s.ensureBankReference(ctx, contract); err != nil {
+		return err
+	}
+	if input.ReserveAmount != nil && contract.ReserveAmount != nil &&
+		roundCents(*input.ReserveAmount) != roundCents(*contract.ReserveAmount) {
+		payments, err := s.paymentRepo.FindByContract(ctx, contract.ID)
+		if err != nil {
+			return err
+		}
+		for i := range payments {
+			if payments[i].PaymentType != models.PaymentTypeReservation {
+				continue
+			}
+			if payments[i].Status == models.PaymentStatusPaid ||
+				payments[i].Status == models.PaymentStatusSubmitted {
+				return ErrReservationLocked
+			}
+		}
+	}
+	if input.LotPrice != nil {
+		if *input.LotPrice <= 0 {
+			return ErrInvalidConditionsPrice
+		}
+		contract.Amount = input.LotPrice
+	}
+	bankFixed := strings.EqualFold(contract.FinancingType, models.FinancingTypeBank) &&
+		contract.BankID != nil && contract.BankReferencePercent != nil
+	if input.DownPaymentPercent != nil {
+		price := floatValue(contract.Amount)
+		if price <= 0 {
+			return ErrInvalidConditionsPrice
+		}
+		if bankFixed {
+			reference := *contract.BankReferencePercent
+			if math.Abs(*input.DownPaymentPercent-reference) > moneyTolerance {
+				return pricingError(
+					PricingErrDownPaymentPercentFixedByBank,
+					fmt.Sprintf("la prima del banco está fijada en %.2f%% del precio", reference),
+					map[string]any{"bank_reference_percent": reference},
+				)
+			}
+			prima := BankPrima(price, reference)
+			contract.DownPayment = &prima
+		} else {
+			prima := roundCents(price * (*input.DownPaymentPercent) / 100)
+			contract.DownPayment = &prima
+		}
+	} else if bankFixed && input.LotPrice != nil {
+		// A negotiated price re-derives the bank's fixed prima.
+		prima := BankPrima(floatValue(contract.Amount), *contract.BankReferencePercent)
+		contract.DownPayment = &prima
+	}
+	if input.ReserveAmount != nil {
+		if *input.ReserveAmount < 0 {
+			return errors.New("la reserva no puede ser negativa")
+		}
+		contract.ReserveAmount = input.ReserveAmount
+	}
+	if input.PaymentTerm != nil {
+		if *input.PaymentTerm < 1 {
+			return errors.New("el plazo debe ser al menos 1")
+		}
+		contract.PaymentTerm = *input.PaymentTerm
+	}
+	return ValidateContractPricing(contract)
 }

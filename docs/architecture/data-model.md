@@ -54,7 +54,13 @@ Key columns: `name`, `description`, `project_type`, `address`, `city`, `code`,
 `lot_count`, `price_per_square_unit`, `interest_rate` (percentage, used for
 overdue interest), `guid`, `commission_rate`, `commission_rate_direct`
 (default 4), `commission_rate_bank` (default 6), `commission_rate_cash`
-(default 7), `measurement_unit`, `delivery_date`, `is_published`, `is_active`.
+(default 7), `direct_financing_markup_percent` (default 0),
+`measurement_unit`, `delivery_date`, `is_published`, `is_active`.
+
+`direct_financing_markup_percent` is snapshotted from the deployment setting
+when the project is created and can be edited on update (0–100). Direct
+contracts price the lot as `round(list_price × (1 + markup/100), 1000)`; projects
+that already exist keep 0, so their contracts never change price.
 
 `is_published` defaults to `false`: projects created from the admin form or the
 CSV import start as drafts and only appear in the public catalog after an
@@ -106,10 +112,17 @@ of truth for seller attribution and never null), `creator_id`,
 `applicant_user_id`, `payment_term`,
 `guid`, `financing_type` (`direct`, `bank`, `cash`), `status`, `amount`,
 `balance`, `commission_amount`, `down_payment`, `reserve_amount`,
-`max_payment_date` (required for cash, seller-managed for bank), `bank_name`,
+`max_payment_date` (required for cash, seller-managed for bank), `bank_id`
+(nullable FK to `banks`, `ON DELETE RESTRICT`), `bank_name`,
 `bank_credit_status` (customer-reported loan stage), `currency` (default
 `HNL`), `approved_at`, `active`, `note`, `rejection_reason`, `document_paths`,
 `closed_at`, `created_at`, `submitted_at`, `rejected_at`.
+
+New bank contracts must reference an active registry bank: the service stores
+`bank_id`, derives `bank_name` from the registry and fixes the prima at the
+bank's `reference_down_payment_percent`. Legacy bank contracts keep `bank_id`
+null and their free-text `bank_name`; they still validate against the global
+prima window.
 
 `balance` is a cached copy of the ledger balance. The ledger is authoritative;
 `PaymentService.updateContractBalance` refreshes it.
@@ -130,6 +143,22 @@ The public payload only exposes `bank_name`, `beneficiary_name`,
 admin-only. Limits enforced by the service: bank 120, beneficiary 160, account
 number 60 and notes 500 characters.
 
+### `banks`
+
+Registry of accepted financing banks. Managed by admins and collaborators
+through `/api/v1/banks`; the active-only catalog is public through
+`/api/v1/public/banks`.
+
+Key columns: `name`, `reference_down_payment_percent` (0–100),
+`active` (default `true`), timestamps. The name is unique case-insensitively
+(`idx_banks_name_ci` on `LOWER(name)`).
+
+Banks are deactivated rather than deleted: `DELETE /banks/:id` sets
+`active = false` and answers `409` when a contract already references the bank.
+Receipts accept any existing bank id (including a deactivated one) because the
+payment may predate the deactivation; new bank financing requires an active
+bank.
+
 ### `payments`
 
 Scheduled installments and ad-hoc repayment records.
@@ -138,7 +167,13 @@ Key columns: `contract_id`, `amount`, `paid_amount`, `due_date`,
 `payment_date`, `status`, `payment_type`, `description`, `interest_amount`,
 `approved_at`, `approved_by_user_id`, `rejection_reason`, `document_path`,
 `declared_amount`, `payment_method`, `collection_note`,
+`bank_id` (nullable FK to `banks`), `bank_name`,
 `overdue_reminder_sent_at`, `upcoming_reminder_sent_at`.
+
+Every new receipt upload requires exactly one bank reference: a registry
+`bank_id` or a free-text `bank_name` of 1–120 characters. When `bank_id` is
+sent, the registry name is stored alongside it so a later rename does not
+rewrite history. Receipts created before this change keep null bank fields.
 
 `declared_amount`, `payment_method` and `collection_note` are the seller's
 declarations captured with the receipt upload. They do not affect the balance;
@@ -272,6 +307,11 @@ Singleton row (`id = 1`) with the deployment-wide customer settings:
   and the voucher reminder.
 - `reservation_min_amount` — lowest amount a customer may reserve a lot for,
   default `5000`. Enforced on reservation creation.
+- `reservation_target_amount` — amount the client seeds the reservation input
+  with, default `100000`. The API only exposes it; reservations still validate
+  against the percent-of-prima rule.
+- `direct_financing_markup_percent` — deployment markup a new project snapshots
+  into `projects.direct_financing_markup_percent`, default `10` (0–100).
 - `reservation_due_days` — reservation payment due window, default `7` (1–365).
   Counted in the deployment time zone (`timezone`), not in the server
   process zone.
@@ -280,9 +320,13 @@ Singleton row (`id = 1`) with the deployment-wide customer settings:
 - `down_payment_due_days_with_reservation` — down-payment due window when the
   contract carries a reservation amount, default `21` (1–365).
 - `down_payment_min_percent` / `down_payment_max_percent` — admissible prima
-  window as a percentage of the lot price, defaults `20` / `80`
+  window as a percentage of the lot price, defaults `10` / `80`
   (`0 < min < max ≤ 100`). Enforced on direct contract creation and
   schedule-changing patches.
+- `down_payment_default_percent` — prima the reservation form opens with,
+  default `50` (half the lot price), always clamped into
+  `[down_payment_min_percent, down_payment_max_percent]`. Negotiable per
+  contract, including after approval via `PATCH /contracts/:guid/conditions`.
 - `reservation_min_percent` — minimum reservation as a percentage of the
   prima, default `50` (0–100). The reservation is an advance applied to the
   prima, so it can never exceed it.
@@ -366,6 +410,12 @@ with golang-migrate:
 | 000052 | `lots.guid` and `contracts.guid` default to `gen_random_uuid()::text` (matches `projects.guid`) |
 | 000053 | `payments.declared_amount`, `payments.payment_method`, `payments.collection_note` (seller collection details) |
 | 000054 | `general_settings.require_identity_document` and `require_tax_document` (document requirements) |
+| 000059 | `general_settings.down_payment_default_percent` (default 50, clamped into the stored range); lowers a stored `down_payment_min_percent` of 20 to the new reference 10 |
+| 000060 | `general_settings.reservation_target_amount` (default 100000) and `direct_financing_markup_percent` (default 10); `projects.direct_financing_markup_percent` (default 0) |
+| 000061 | `banks` registry with a case-insensitive unique name, reference percentage, active flag and timestamps |
+| 000062 | `contracts.bank_id` nullable FK to `banks` + index |
+| 000063 | `payments.bank_id` nullable FK to `banks`, `payments.bank_name` + index |
+| 000064 | `contract_ledger_entries(contract_id) INCLUDE (amount)` covering index and `contract_ledger_entries(payment_id) WHERE entry_type = 'interest'` partial index |
 
 Applied migrations are immutable. Add a new numbered pair instead of editing
 history.
@@ -377,6 +427,15 @@ The analytics workload relies on `idx_payments_payment_date`,
 scope. `idx_payments_contract_due_date` on `payments(contract_id, due_date)`
 covers contract payment history, overdue-reminder lookups, and any query that
 filters by contract and sorts by due date.
+
+The ledger balance refresh (`SUM(amount)` per contract) uses
+`idx_ledger_contract_balance`, a covering index on
+`contract_ledger_entries(contract_id) INCLUDE (amount)` that allows an
+index-only scan; the overdue-interest upsert uses
+`idx_ledger_payment_interest`, a partial index on `(payment_id)` for
+`entry_type = 'interest'`. The older `idx_ledger_contract_id` and
+`idx_ledger_payment_id` indexes stay: they serve the full-row lookups and
+dropping them needs production evidence.
 
 ## Seeds
 

@@ -42,10 +42,13 @@ type generalSettingsUpdateRequest struct {
 	SupportEmail                      *string  `json:"support_email"`
 	ReservationHoldHours              *int     `json:"reservation_hold_hours"`
 	ReservationMinAmount              *float64 `json:"reservation_min_amount"`
+	ReservationTargetAmount           *float64 `json:"reservation_target_amount"`
+	DirectFinancingMarkupPercent      *float64 `json:"direct_financing_markup_percent"`
 	ReservationDueDays                *int     `json:"reservation_due_days"`
 	DownPaymentDueDays                *int     `json:"down_payment_due_days"`
 	DownPaymentDueDaysWithReservation *int     `json:"down_payment_due_days_with_reservation"`
 	DownPaymentMinPercent             *float64 `json:"down_payment_min_percent"`
+	DownPaymentDefaultPercent         *float64 `json:"down_payment_default_percent"`
 	DownPaymentMaxPercent             *float64 `json:"down_payment_max_percent"`
 	BankPaymentDueMonths              *int     `json:"bank_payment_due_months"`
 	CashPaymentDueMonths              *int     `json:"cash_payment_due_months"`
@@ -74,9 +77,12 @@ func isSettingsValidationError(err error) bool {
 		errors.Is(err, services.ErrInvalidSupportEmail) ||
 		errors.Is(err, services.ErrInvalidHoldHours) ||
 		errors.Is(err, services.ErrInvalidMinAmount) ||
+		errors.Is(err, services.ErrInvalidReservationTarget) ||
+		errors.Is(err, services.ErrInvalidFinancingMarkup) ||
 		errors.Is(err, services.ErrInvalidPaymentWindow) ||
 		errors.Is(err, services.ErrInvalidCashPaymentWindow) ||
 		errors.Is(err, services.ErrInvalidPercentRange) ||
+		errors.Is(err, services.ErrInvalidDownPaymentDefault) ||
 		errors.Is(err, services.ErrInvalidReservationPercent) ||
 		errors.Is(err, services.ErrInvalidPaymentTermRange) ||
 		errors.Is(err, services.ErrInvalidReminderDays) ||
@@ -124,12 +130,15 @@ func (h *GeneralSettingsHandler) Update(c *gin.Context) {
 		SupportEmail:                      req.SupportEmail,
 		ReservationHoldHours:              req.ReservationHoldHours,
 		ReservationMinAmount:              req.ReservationMinAmount,
+		ReservationTargetAmount:           req.ReservationTargetAmount,
+		DirectFinancingMarkupPercent:      req.DirectFinancingMarkupPercent,
 		ReservationDueDays:                req.ReservationDueDays,
 		DownPaymentDueDays:                req.DownPaymentDueDays,
 		DownPaymentDueDaysWithReservation: req.DownPaymentDueDaysWithReservation,
 		BankPaymentDueMonths:              req.BankPaymentDueMonths,
 		CashPaymentDueMonths:              req.CashPaymentDueMonths,
 		DownPaymentMinPercent:             req.DownPaymentMinPercent,
+		DownPaymentDefaultPercent:         req.DownPaymentDefaultPercent,
 		DownPaymentMaxPercent:             req.DownPaymentMaxPercent,
 		PaymentTermMin:                    req.PaymentTermMin,
 		PaymentTermMax:                    req.PaymentTermMax,

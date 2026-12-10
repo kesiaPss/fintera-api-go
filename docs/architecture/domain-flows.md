@@ -62,6 +62,14 @@ endpoint, never as a side effect of creating a contract.
 7. Enqueue notification + approval email asynchronously.
 8. Write an audit log entry.
 
+`POST .../contracts/:contract_id/approve` accepts an optional body with
+`lot_price`, `down_payment_percent`, `reserve_amount` and `payment_term`.
+`ContractService.ApproveWithConditions` applies those values to the pending
+contract, rejects a reservation change with `RESERVATION_LOCKED` (`409`) when the
+reservation payment is already `paid`/`submitted`, validates the result with
+`ValidateContractPricing`, and then runs the same approval flow, so the schedule
+and commission use the negotiated values. An empty body keeps the direct path.
+
 ### Reject (`ContractService.Reject`)
 
 - FSM `reject`, store `rejection_reason`.
@@ -70,6 +78,12 @@ endpoint, never as a side effect of creating a contract.
 - Audit log.
 
 ### Cancel (`ContractService.Cancel`)
+
+Runs in one transaction with the contract row locked (`FOR UPDATE`) before the
+FSM check, so a concurrent payment approval either waits for the cancellation
+or is rejected against the cancelled state, and any failure rolls the whole
+cancellation back. `ReleaseUnpaidReservations` uses the same path per
+reservation and keeps going after an individual failure.
 
 - FSM `cancel` (allowed from `pending`, `submitted`, `rejected`, `approved`,
   `signed`), store note, set `active = false`.
@@ -157,14 +171,23 @@ callers cannot widen their own scope: the parameter is ignored for them.
 
 ### Close (`ContractService.Close`)
 
+- Runs in one transaction with the contract row locked
+  (`FindByIDWithDetailsForUpdate`) before the balance check and the FSM
+  transition, so a cancellation that committed first is observed and the close
+  is rejected instead of overwriting it.
 - Recalculate ledger balance; requires `balance >= 0`.
 - FSM `close`, set `closed_at`.
+- Persist only the columns the transition owns (`UpdateClose`: `status`,
+  `closed_at`, `active`), never a whole-row save.
 - Set lot to `fully_paid`.
-- Enqueue completion notification.
+- Enqueue completion notification (after commit).
 - Audit log.
 
 Contracts are also auto-closed by `PaymentService.updateContractBalance` when
-the balance reaches `>= 0` and status is `approved`.
+the balance reaches `>= 0` and status is `approved`. That refresh writes only
+the `balance` column (`ContractRepository.UpdateBalance`), so a concurrent
+change to another column (status, notes, commission fields) is never reverted
+by a stale full-row save; the status is read only for the auto-close decision.
 
 ### Seller commission credit netting
 
@@ -196,6 +219,33 @@ Used by `POST .../capital_repayment` (admin). It:
 
 `ContractService.ApplyPrepayment` implements a simpler ledger-only prepayment
 that also closes the contract at balance `>= 0`.
+
+### Adjust conditions (`ContractService.AdjustConditions`)
+
+Used by `PATCH /contracts/:guid/conditions` (admin/collaborator) to record a
+price or prima negotiated **after** approval. It runs in one transaction with a
+row lock (`FindByGUIDWithDetailsForUpdate`) and:
+
+1. Requires an `approved` or `signed` contract; any other state is rejected.
+2. Rejects with `409 PAYMENTS_IN_REVIEW` if any payment is `submitted`, so a
+   receipt awaiting review is never discarded.
+3. Computes `prima = lot_price × down_payment_percent / 100` and re-runs
+   `ValidateContractPricing`, so the prima window and the reservation share use
+   the same error codes as creation.
+4. Stores the negotiated price, prima, reservation and term and writes one
+   `adjustment` ledger entry for `oldAmount − newAmount` (negative adds debt),
+   then recomputes the balance cache from the ledger.
+5. Regenerates only the unpaid schedule rows (`RebuildUnpaid`): paid rows and
+   the reservation row survive; an unpaid reservation follows the new amount
+   (and is removed at zero). The unpaid installments amortize
+   `financed − paid installments` over `term − paid installments`, keep the
+   first unpaid due date and cents rounding (last row absorbs the remainder);
+   bank/cash keep the single balance at `max_payment_date`.
+6. Writes an `ADJUST_CONDITIONS` audit entry with the old/new price, prima,
+   reservation and term and the regenerated row count. A save with no changes
+   writes nothing.
+
+The lot's listed price is not changed: the negotiated price is contract-specific.
 
 ### Reservation release
 
@@ -247,23 +297,31 @@ the previous rejection reason.
 
 ### Approve (`PaymentService.Approve`)
 
-1. Validate state (`MayApprove`) and default `paid_amount` to
+1. Fast-path read: validate state (`MayApprove`) and default `paid_amount` to
    `amount + interest_amount`.
-2. Set status `paid`, `paid_amount`, `payment_date`, `approved_at`,
+2. Inside one transaction, lock the contract row (`FOR UPDATE`) and then the
+   payment row, and re-validate `MayApprove` under the lock. Concurrent
+   approvals of the same payment therefore serialize: exactly one applies the
+   ledger credit and the loser receives `ErrInvalidState`. The same locked
+   transaction wraps `Reject` and `UndoPayment` (undo's reversal entry included).
+3. Set status `paid`, `paid_amount`, `payment_date`, `approved_at`,
    `approved_by_user_id`.
-3. Compute overpayment (`paid_amount - amount - interest_amount`).
-4. Apply overpayment to pending/submitted payments from last to first,
+4. Compute overpayment (`paid_amount - amount - interest_amount`).
+5. Apply overpayment to pending/submitted payments from last to first,
    deleting fully covered installments and reducing a partial one. Future
    interest is not prepaid.
-5. Create a positive `payment` ledger entry for the regular amount.
-6. Create a positive `prepayment` ledger entry for any capital portion.
-7. Async: set lot to `financed` when this is a reservation payment, refresh
-   contract balance (and auto-close if paid off).
-8. Async: notification + approval email.
-9. Audit log.
+6. Create a positive `payment` ledger entry for the regular amount.
+7. Create a positive `prepayment` ledger entry for any capital portion.
+8. After commit (async): set lot to `financed` when this is a reservation
+   payment, refresh contract balance (and auto-close if paid off).
+9. After commit (async): notification + approval email.
+10. Audit log.
 
-`PaymentService.ApprovePaymentWithLedger` is a simpler variant used internally;
-it creates one positive `payment` entry and enqueues a notification.
+Guard: a payment whose contract is `cancelled` or `closed` is rejected with
+`ErrContractNotPayable`, both on the fast-path read and again under the
+contract lock. Receipt uploads are refused for cancelled payments and
+cancelled/closed contracts, so a voucher uploaded while a cancellation settles
+cannot flip the payment back to `submitted` and resurrect it.
 
 ### Reject
 
@@ -290,6 +348,14 @@ FSM `pending → readjustment`, used to mark a payment that needs re-terming.
   `FindOrCreateByPaymentAndType`, so the entry always reflects the current
   accumulated interest instead of accumulating duplicates.
 - Updates `payments.interest_amount` for display.
+- Each keyset batch is applied in one transaction: the touched contracts are
+  locked (sorted by id, same contract-before-payment order as the approval
+  flows), the scanned payments are re-locked and re-checked as still pending
+  (`LockPendingIDs`), and the ledger upsert plus the payment interest update
+  commit together. A payment approved between the scan and the batch write is
+  skipped, and a failure rolls both writes back.
+- After each committed batch, `contracts.balance` is refreshed to the ledger
+  sum for every contract that received interest.
 - Notifies admins with a summary when any interest was calculated.
 
 ## Background jobs
@@ -312,8 +378,22 @@ cadence is unchanged.
 Worker characteristics (`internal/jobs/worker.go`):
 
 - Buffered queue of 100 jobs, `WORKER_COUNT` consumers.
-- `EnqueueAsync` is fire-and-forget with a bounded semaphore (2× workers, min
-  10).
+- Every scheduled tick takes a PostgreSQL session advisory lock keyed by the
+  job name (`AdvisoryLocker`, `hashtextextended('fintera:job:'+name)`) on a
+  pinned connection, so with multiple replicas only one runs the job per tick;
+  the replica without the lock logs "Scheduled job skipped: another instance
+  holds the lock" and moves on. The lock releases when the job returns (even
+  on error) and automatically when the connection drops, so a crashed replica
+  never strands a job. The startup backfill run uses the same mechanism under
+  the name `startup_backfill`.
+- `EnqueueAsync` posts to a bounded queue (`ASYNC_QUEUE_SIZE`, default 200)
+  drained by the async workers (2× `WORKER_COUNT`, min 10). When the queue is
+  full the job is dropped with a warning instead of blocking the caller or
+  spawning a goroutine per job.
+- Every job runs under `JOB_TIMEOUT` (default 15m); a job still running at the
+  deadline is cancelled through its context and counted as failed. A job that
+  ignores cancellation is not killed, but it is reported as timed out when it
+  returns.
 - Every job path (queued, async, scheduled, one-off) runs through `execute`,
   which converts panics into errors, reports them to Rollbar, and keeps the
   worker alive.
@@ -326,7 +406,9 @@ Worker characteristics (`internal/jobs/worker.go`):
   per batch so memory does not grow with the number of overdue installments.
   Notification dedupe is preserved across batches (one `payment_overdue`
   notification per user per run).
-- Stats are exposed by `GET /api/v1/jobs/status` (admin).
+- Stats are exposed by `GET /api/v1/jobs/status` (admin): `completed_jobs`
+  counts successful runs only and `failed_jobs` counts errors and panics, so
+  the finished total is their sum. Successful async queue runs log at `debug`.
 
 Contract listings attach each contract's next collectable payment with a single
 `DISTINCT ON (contract_id)` query that reads at most one payment row per
@@ -463,8 +545,12 @@ is an external URL return that URL instead of a file stream.
 ## Credit score
 
 `CreditScoreService.UpdateScore` recalculates a user score from payment
-history and contract behavior. `UpdateAllScores` iterates users and is scheduled
-every 8 hours.
+history and contract behavior. `UpdateAllScores` (every 8 hours) pages users in
+batches of 100 and reads each page's contracts with their payments preloaded in
+one query, so the read cost grows with pages instead of users. Scores are
+written per user (`users.credit_score` only); a failed write is logged and the
+run continues. The scoring function itself (`scoreFromContracts`) is pure and
+shared by both paths.
 
 ## Analytics cache
 

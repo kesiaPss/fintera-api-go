@@ -222,7 +222,7 @@ func TestPaymentService_ApproveCapitalRepayment(t *testing.T) {
 	ledgerRepo.On("CalculateBalance", mock.Anything, uint(7)).Return(-500.0, nil).Maybe()
 	contractRepo.On("FindByID", mock.Anything, uint(7)).
 		Return(&models.Contract{ID: 7, Status: models.ContractStatusApproved}, nil).Maybe()
-	contractRepo.On("Update", mock.Anything, mock.Anything).Return(nil).Maybe()
+	contractRepo.On("UpdateBalance", mock.Anything, uint(7), mock.Anything).Return(nil).Maybe()
 	contractRepo.On("FindByIDWithDetails", mock.Anything, uint(7)).
 		Return(nil, errors.New("skip notification")).Maybe()
 

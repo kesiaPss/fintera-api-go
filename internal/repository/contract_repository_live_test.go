@@ -174,6 +174,46 @@ func TestContractRepository_LoadNextPaymentsLive(t *testing.T) {
 	assert.Equal(t, expected.ID, contracts[0].NextPayment.ID)
 }
 
+// TestContractRepository_LoadPaymentsInReviewLive verifies the batched count
+// only includes submitted payments that carry a receipt, and leaves contracts
+// without receipts at zero.
+func TestContractRepository_LoadPaymentsInReviewLive(t *testing.T) {
+	db := setupLiveDB(t)
+	repo := NewContractRepository(db).(*contractRepository)
+
+	contract := seedOverdueContract(t, db, 2)
+	other := seedOverdueContract(t, db, 1)
+
+	doc := "receipts/live-review.pdf"
+	empty := ""
+	payments := []models.Payment{
+		{
+			ContractID: contract.ID, Amount: 100, DueDate: time.Now(),
+			Status: models.PaymentStatusSubmitted, PaymentType: models.PaymentTypeInstallment,
+			DocumentPath: &doc,
+		},
+		{
+			ContractID: contract.ID, Amount: 200, DueDate: time.Now(),
+			Status: models.PaymentStatusSubmitted, PaymentType: models.PaymentTypeInstallment,
+			DocumentPath: &empty,
+		},
+		{
+			ContractID: contract.ID, Amount: 300, DueDate: time.Now(),
+			Status: models.PaymentStatusPending, PaymentType: models.PaymentTypeInstallment,
+			DocumentPath: &doc,
+		},
+	}
+	for i := range payments {
+		require.NoError(t, db.Create(&payments[i]).Error)
+	}
+
+	contracts := []models.Contract{{ID: contract.ID}, {ID: other.ID}}
+	require.NoError(t, repo.loadPaymentsInReview(context.Background(), contracts))
+
+	assert.Equal(t, 1, contracts[0].PaymentsInReview)
+	assert.Zero(t, contracts[1].PaymentsInReview, "contracts without receipts stay at zero")
+}
+
 // TestPaymentRepository_ListScopeFiltersLive verifies the report scoping
 // filters push down to SQL: only rows in the requested project/seller scope
 // reach Go.
@@ -350,4 +390,181 @@ func TestPaymentRepository_StreamOverdueDetailedLive(t *testing.T) {
 		})
 	require.NoError(t, err)
 	assert.Zero(t, excluded)
+}
+
+// TestPaymentListPreservesAssociationFieldsLive covers the preload projection
+// audit: the payment list narrows the applicant/approver user columns, and the
+// flat PaymentResponse fields must still be populated.
+func TestPaymentListPreservesAssociationFieldsLive(t *testing.T) {
+	db := setupLiveDB(t)
+	repo := NewPaymentRepository(db)
+	contract := seedOverdueContract(t, db, 2)
+
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", contract.ApplicantUserID).Updates(map[string]interface{}{
+		"full_name": "Live Applicant",
+		"phone":     "555-0100",
+	}).Error)
+
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	approver := models.User{
+		Email:             "approver-" + suffix + "@example.com",
+		EncryptedPassword: "not-a-hash",
+		Identity:          "AP-" + suffix,
+		RTN:               "AP-" + suffix,
+		FullName:          "Approver Live",
+	}
+	require.NoError(t, db.Create(&approver).Error)
+	t.Cleanup(func() { db.Exec("DELETE FROM users WHERE id = ?", approver.ID) })
+
+	var paid models.Payment
+	require.NoError(t, db.Where("contract_id = ?", contract.ID).First(&paid).Error)
+	require.NoError(t, db.Model(&models.Payment{}).Where("id = ?", paid.ID).Updates(map[string]interface{}{
+		"status":              models.PaymentStatusPaid,
+		"approved_by_user_id": approver.ID,
+		"paid_amount":         paid.Amount,
+	}).Error)
+
+	query := NewListQuery()
+	query.PerPage = 50
+	query.Filters["search_term"] = contract.GUID
+
+	payments, _, err := repo.List(context.Background(), query)
+	require.NoError(t, err)
+
+	var got *models.Payment
+	for i := range payments {
+		if payments[i].ID == paid.ID {
+			got = &payments[i]
+			break
+		}
+	}
+	require.NotNil(t, got, "the fixture payment must be in the list")
+
+	resp := got.ToResponse()
+	assert.Equal(t, models.ContractStatusApproved, resp.ContractStatus)
+	assert.Equal(t, contract.GUID, resp.ContractGUID)
+	assert.Equal(t, "Live Applicant", resp.ApplicantName)
+	assert.Equal(t, "555-0100", resp.ApplicantPhone)
+	assert.NotEmpty(t, resp.ApplicantIdentity)
+	assert.Equal(t, "L-1", resp.LotName)
+	assert.Equal(t, "10.00 m x 10.00 m", resp.LotDimensions)
+	assert.NotEmpty(t, resp.ProjectName)
+	assert.Equal(t, "Approver Live", resp.Approver)
+
+	// The per-user endpoint shares the same projection.
+	userPayments, err := repo.FindByUserID(context.Background(), contract.ApplicantUserID)
+	require.NoError(t, err)
+	require.NotEmpty(t, userPayments)
+	var userPayment *models.Payment
+	for i := range userPayments {
+		if userPayments[i].ID == paid.ID {
+			userPayment = &userPayments[i]
+			break
+		}
+	}
+	require.NotNil(t, userPayment)
+	userResp := userPayment.ToResponse()
+	assert.Equal(t, "Live Applicant", userResp.ApplicantName)
+	assert.Equal(t, "L-1", userResp.LotName)
+	assert.Equal(t, "Approver Live", userResp.Approver)
+}
+
+// TestContractListPreservesAssociationFieldsLive covers the contract list
+// projection: applicant/creator/seller user columns are narrowed, but the list
+// DTO must still expose names, phone, credit score and seller contact.
+func TestContractListPreservesAssociationFieldsLive(t *testing.T) {
+	db := setupLiveDB(t)
+	repo := NewContractRepository(db)
+	contract := seedOverdueContract(t, db, 1)
+
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", contract.ApplicantUserID).Updates(map[string]interface{}{
+		"full_name":    "Live Applicant",
+		"phone":        "555-0100",
+		"credit_score": 700,
+	}).Error)
+	require.NoError(t, db.Model(&models.Contract{}).Where("id = ?", contract.ID).
+		Update("creator_id", contract.ApplicantUserID).Error)
+
+	query := &ContractQuery{ListQuery: NewListQuery()}
+	query.PerPage = 50
+	query.Filters["guid"] = contract.GUID
+
+	contracts, total, err := repo.List(context.Background(), query)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, total, int64(1))
+
+	var got *models.Contract
+	for i := range contracts {
+		if contracts[i].ID == contract.ID {
+			got = &contracts[i]
+			break
+		}
+	}
+	require.NotNil(t, got, "the fixture contract must be in the list")
+
+	resp := got.ToResponse()
+	assert.Equal(t, "Live Applicant", resp.ApplicantName)
+	assert.Equal(t, "555-0100", resp.ApplicantPhone)
+	assert.NotEmpty(t, resp.ApplicantIdentity)
+	assert.Equal(t, 700, resp.ApplicantCreditScore)
+	assert.Equal(t, "Live Applicant", resp.CreatedBy)
+	assert.Equal(t, "Live Applicant", resp.Seller)
+	require.NotNil(t, resp.SellerContact)
+	assert.Equal(t, "555-0100", resp.SellerContact.Phone)
+	assert.NotEmpty(t, resp.SellerContact.Email)
+	assert.Equal(t, "L-1", resp.LotName)
+	assert.NotEmpty(t, resp.ProjectName)
+}
+
+// TestAssignmentPendingPreservesAssociationFieldsLive covers the assignment
+// inbox projection: seller and applicant user columns are narrowed, but the
+// inbox DTO still carries contact data and the contract summary.
+func TestAssignmentPendingPreservesAssociationFieldsLive(t *testing.T) {
+	db := setupLiveDB(t)
+	repo := NewAssignmentRepository(db)
+	contract := seedOverdueContract(t, db, 1)
+
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", contract.ApplicantUserID).Updates(map[string]interface{}{
+		"full_name": "Live Applicant",
+		"phone":     "555-0100",
+		"address":   "Applicant St",
+	}).Error)
+
+	assignment := models.Assignment{
+		ContractID: contract.ID,
+		SellerID:   contract.ApplicantUserID,
+		Status:     models.AssignmentStatusPending,
+		Origin:     models.AssignmentOriginManual,
+		AssignedAt: time.Now(),
+	}
+	require.NoError(t, db.Create(&assignment).Error)
+	t.Cleanup(func() { db.Exec("DELETE FROM assignments WHERE id = ?", assignment.ID) })
+
+	assignments, err := repo.FindPendingAll(context.Background())
+	require.NoError(t, err)
+
+	var got *models.Assignment
+	for i := range assignments {
+		if assignments[i].ID == assignment.ID {
+			got = &assignments[i]
+			break
+		}
+	}
+	require.NotNil(t, got, "the fixture assignment must be pending")
+
+	resp := got.ToResponse()
+	require.NotNil(t, resp.Seller)
+	assert.Equal(t, "Live Applicant", resp.Seller.FullName)
+	assert.Equal(t, "555-0100", resp.Seller.Phone)
+	assert.NotEmpty(t, resp.Seller.Email)
+	require.NotNil(t, resp.Seller.Address)
+	assert.Equal(t, "Applicant St", *resp.Seller.Address)
+
+	require.NotNil(t, resp.Contract)
+	assert.Equal(t, "L-1", resp.Contract.LotName)
+	assert.NotEmpty(t, resp.Contract.ProjectName)
+	assert.Equal(t, "Live Applicant", resp.Contract.ApplicantName)
+	assert.Equal(t, "555-0100", resp.Contract.ApplicantPhone)
+	assert.NotEmpty(t, resp.Contract.ApplicantEmail)
+	assert.Equal(t, contract.ApplicantUserID, resp.Contract.ApplicantUserID)
 }

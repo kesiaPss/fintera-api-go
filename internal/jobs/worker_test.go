@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -64,7 +65,8 @@ func TestEnqueueAsyncSurvivesPanicAndTracksFailure(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool {
-		return w.GetStats().FailedJobs == 1
+		stats := w.GetStats()
+		return stats.FailedJobs == 1 && stats.CompletedJobs == 0
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
@@ -85,7 +87,8 @@ func TestScheduledJobSurvivesPanic(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool {
-		return w.GetStats().FailedJobs == 1
+		stats := w.GetStats()
+		return stats.FailedJobs == 1 && stats.CompletedJobs == 0
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
@@ -185,4 +188,112 @@ func TestScheduleEveryImmediateJitterAbandonsPendingRunOnShutdown(t *testing.T) 
 	require.NoError(t, w.Shutdown(ctx))
 
 	assert.Zero(t, runs.Load(), "jittered first run must not execute after shutdown")
+}
+
+// TestWorkerStatsSeparateSuccessAndFailure asserts the documented semantics:
+// CompletedJobs counts successes, FailedJobs counts errors/panics.
+func TestWorkerStatsSeparateSuccessAndFailure(t *testing.T) {
+	w := NewWorker(1)
+	defer func() { _ = w.Shutdown(context.Background()) }()
+
+	done := make(chan struct{})
+	w.EnqueueAsync(func(context.Context) error {
+		close(done)
+		return nil
+	})
+	<-done
+	require.Eventually(t, func() bool {
+		stats := w.GetStats()
+		return stats.CompletedJobs == 1 && stats.FailedJobs == 0
+	}, 2*time.Second, 10*time.Millisecond)
+
+	started := make(chan struct{})
+	w.EnqueueAsync(func(context.Context) error {
+		close(started)
+		return errors.New("boom")
+	})
+	<-started
+	require.Eventually(t, func() bool {
+		stats := w.GetStats()
+		return stats.CompletedJobs == 1 && stats.FailedJobs == 1
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+// TestExecuteTimesOutBlockedJob covers task 4.2: a job still running at the
+// deadline is cancelled through its context and reported as a timeout.
+func TestExecuteTimesOutBlockedJob(t *testing.T) {
+	w := NewWorker(0)
+	defer func() { _ = w.Shutdown(context.Background()) }()
+	w.SetJobTimeout(20 * time.Millisecond)
+
+	start := time.Now()
+	err := w.execute(func(ctx context.Context) error {
+		<-ctx.Done()
+		return nil
+	})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out")
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+func TestExecuteTimeoutKeepsJobError(t *testing.T) {
+	w := NewWorker(0)
+	defer func() { _ = w.Shutdown(context.Background()) }()
+	w.SetJobTimeout(10 * time.Millisecond)
+
+	sentinel := errors.New("job failed")
+	err := w.execute(func(ctx context.Context) error {
+		<-ctx.Done()
+		return sentinel
+	})
+
+	require.ErrorIs(t, err, sentinel)
+}
+
+// TestEnqueueAsyncDropsWhenQueueFull covers task 4.3: once every async consumer
+// is busy and the buffer holds one job, further enqueues are dropped instead of
+// spawning more goroutines.
+func TestEnqueueAsyncDropsWhenQueueFull(t *testing.T) {
+	w := NewWorker(1, WithAsyncQueueSize(1))
+	defer func() { _ = w.Shutdown(context.Background()) }()
+
+	started := make(chan struct{}, 10)
+	release := make(chan struct{})
+	for i := 0; i < 10; i++ {
+		w.EnqueueAsync(func(context.Context) error {
+			started <- struct{}{}
+			<-release
+			return nil
+		})
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("async consumer did not start the blocking job")
+		}
+	}
+
+	// All consumers are busy and the buffer is empty; one job fits, the next
+	// is dropped.
+	var ran atomic.Int32
+	w.EnqueueAsync(func(context.Context) error { ran.Add(1); return nil })
+	w.EnqueueAsync(func(context.Context) error { ran.Add(1); return nil })
+
+	close(release)
+	require.NoError(t, w.Shutdown(context.Background()))
+
+	assert.Equal(t, int32(1), ran.Load(), "the buffered job runs and the dropped job never does")
+}
+
+func TestEnqueueAsyncBoundsGoroutines(t *testing.T) {
+	w := NewWorker(1, WithAsyncQueueSize(50))
+	defer func() { _ = w.Shutdown(context.Background()) }()
+
+	base := runtime.NumGoroutine()
+	for i := 0; i < 10000; i++ {
+		w.EnqueueAsync(func(context.Context) error { return nil })
+	}
+
+	require.LessOrEqual(t, runtime.NumGoroutine(), base+50,
+		"a burst of enqueues must not spawn one goroutine per job")
 }

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -587,6 +588,100 @@ func TestLotService_Delete(t *testing.T) {
 	assert.NoError(t, err)
 
 	mockLotRepo.AssertExpectations(t)
+	mockProjRepo.AssertExpectations(t)
+}
+
+func TestProjectService_CreateSnapshotsTheDeploymentMarkup(t *testing.T) {
+	withSchedulePolicy(t, models.SettingsPolicy{DirectFinancingMarkupPercent: 25})
+
+	ctx := context.Background()
+	mockProjRepo := new(mockProjectRepo)
+	mockLotRepo := new(mockLotRepo)
+
+	gdb, mockSQL := setupMockDB(t)
+	mockSQL.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+
+	service := NewProjectService(mockProjRepo, mockLotRepo, NewAuditService(gdb))
+	project := &models.Project{Name: "Snapshot", MeasurementUnit: "m2"}
+	mockProjRepo.On("Create", ctx, mock.MatchedBy(func(p *models.Project) bool {
+		return p.DirectFinancingMarkupPercent == 25
+	})).Return(nil)
+
+	if err := service.Create(ctx, project, 1); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	assert.Equal(t, 25.0, project.DirectFinancingMarkupPercent)
+	mockProjRepo.AssertExpectations(t)
+}
+
+func TestProjectService_CreateHonorsAnExplicitZeroMarkup(t *testing.T) {
+	withSchedulePolicy(t, models.SettingsPolicy{DirectFinancingMarkupPercent: 25})
+
+	ctx := context.Background()
+	mockProjRepo := new(mockProjectRepo)
+	mockLotRepo := new(mockLotRepo)
+
+	gdb, mockSQL := setupMockDB(t)
+	mockSQL.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+
+	service := NewProjectService(mockProjRepo, mockLotRepo, NewAuditService(gdb))
+	project := &models.Project{
+		Name:                          "Explicit zero",
+		MeasurementUnit:               "m2",
+		DirectFinancingMarkupProvided: true,
+	}
+	mockProjRepo.On("Create", ctx, mock.AnythingOfType("*models.Project")).Return(nil)
+
+	if err := service.Create(ctx, project, 1); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	assert.Equal(t, 0.0, project.DirectFinancingMarkupPercent)
+}
+
+func TestProjectService_RejectsAnOutOfRangeMarkup(t *testing.T) {
+	ctx := context.Background()
+	mockProjRepo := new(mockProjectRepo)
+	mockLotRepo := new(mockLotRepo)
+	service := NewProjectService(mockProjRepo, mockLotRepo, nil)
+
+	for _, value := range []float64{-1, 101} {
+		project := &models.Project{
+			Name:                          "Invalid",
+			DirectFinancingMarkupProvided: true,
+			DirectFinancingMarkupPercent:  value,
+		}
+		if err := service.Create(ctx, project, 1); !errors.Is(err, ErrInvalidProjectMarkup) {
+			t.Errorf("markup %v: error = %v, want %v", value, err, ErrInvalidProjectMarkup)
+		}
+	}
+	mockProjRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+}
+
+func TestProjectService_UpdateKeepsTheStoredMarkupWhenOmitted(t *testing.T) {
+	ctx := context.Background()
+	mockProjRepo := new(mockProjectRepo)
+	mockLotRepo := new(mockLotRepo)
+
+	gdb, mockSQL := setupMockDB(t)
+	mockSQL.ExpectQuery(`INSERT INTO "audit_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+	service := NewProjectService(mockProjRepo, mockLotRepo, NewAuditService(gdb))
+
+	existing := &models.Project{
+		ID:                           1,
+		GUID:                         "guid",
+		MeasurementUnit:              "m2",
+		DirectFinancingMarkupPercent: 12,
+	}
+	updated := &models.Project{ID: 1, MeasurementUnit: "m2"}
+	mockProjRepo.On("FindByID", ctx, uint(1)).Return(existing, nil)
+	mockProjRepo.On("Update", ctx, mock.MatchedBy(func(p *models.Project) bool {
+		return p.DirectFinancingMarkupPercent == 12
+	})).Return(nil)
+
+	if err := service.Update(ctx, updated, 1); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assert.Equal(t, 12.0, updated.DirectFinancingMarkupPercent)
 	mockProjRepo.AssertExpectations(t)
 }
 

@@ -27,6 +27,8 @@ type Payment struct {
 	DeclaredAmount         *float64   `gorm:"type:decimal(15,2)" json:"declared_amount,omitempty"`
 	PaymentMethod          *string    `gorm:"column:payment_method;size:30" json:"payment_method,omitempty"`
 	CollectionNote         *string    `gorm:"column:collection_note;type:text" json:"collection_note,omitempty"`
+	BankID                 *uint      `gorm:"column:bank_id;index" json:"bank_id,omitempty"`
+	BankName               *string    `gorm:"column:bank_name;size:120" json:"bank_name,omitempty"`
 	OverdueReminderSentAt  *time.Time `gorm:"column:overdue_reminder_sent_at" json:"-"`  // When overdue reminder email was last sent
 	UpcomingReminderSentAt *time.Time `gorm:"column:upcoming_reminder_sent_at" json:"-"` // When "due tomorrow" reminder was sent
 	CreatedAt              time.Time  `gorm:"index" json:"created_at"`
@@ -196,6 +198,8 @@ type PaymentResponse struct {
 	DeclaredAmount      *float64 `json:"declared_amount,omitempty"`
 	PaymentMethod       *string  `json:"payment_method,omitempty"`
 	CollectionNote      *string  `json:"collection_note,omitempty"`
+	BankID              *uint    `json:"bank_id"`
+	BankName            *string  `json:"bank_name"`
 
 	// Contract details
 	ContractStatus    string  `json:"contract_status,omitempty"`
@@ -247,6 +251,8 @@ func (p *Payment) ToResponse() PaymentResponse {
 		DeclaredAmount:      p.DeclaredAmount,
 		PaymentMethod:       p.PaymentMethod,
 		CollectionNote:      p.CollectionNote,
+		BankID:              p.BankID,
+		BankName:            p.BankName,
 	}
 
 	if p.DocumentPath != nil && *p.DocumentPath != "" {

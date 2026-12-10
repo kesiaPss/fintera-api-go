@@ -51,14 +51,14 @@ func TestParseMaxPaymentDate(t *testing.T) {
 	})
 }
 
-func TestParseBankCreditDetails(t *testing.T) {
-	t.Run("bank stores both values", func(t *testing.T) {
-		name, status, err := parseBankCreditDetails("bank", "  Banco Atlántida ", " Pre_Qualified ")
+func TestParseBankDetails(t *testing.T) {
+	t.Run("bank stores the id and status", func(t *testing.T) {
+		id, status, err := parseBankDetails("bank", " 42 ", " Pre_Qualified ")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if name == nil || *name != "Banco Atlántida" {
-			t.Fatalf("name = %v", name)
+		if id == nil || *id != 42 {
+			t.Fatalf("id = %v", id)
 		}
 		if status == nil || *status != "pre_qualified" {
 			t.Fatalf("status = %v", status)
@@ -66,39 +66,37 @@ func TestParseBankCreditDetails(t *testing.T) {
 	})
 
 	t.Run("bank allows empty values", func(t *testing.T) {
-		name, status, err := parseBankCreditDetails("bank", "", "")
+		id, status, err := parseBankDetails("bank", "", "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if name != nil || status != nil {
-			t.Fatalf("name = %v, status = %v; want nil, nil", name, status)
+		if id != nil || status != nil {
+			t.Fatalf("id = %v, status = %v; want nil, nil", id, status)
 		}
 	})
 
 	t.Run("invalid status is rejected", func(t *testing.T) {
-		if _, _, err := parseBankCreditDetails("bank", "BAC", "maybe"); err == nil {
+		if _, _, err := parseBankDetails("bank", "1", "maybe"); err == nil {
 			t.Fatal("expected an error for an invalid credit status")
 		}
 	})
 
-	t.Run("long bank names are rejected", func(t *testing.T) {
-		long := make([]rune, maxBankNameLength+1)
-		for i := range long {
-			long[i] = 'a'
-		}
-		if _, _, err := parseBankCreditDetails("bank", string(long), ""); err == nil {
-			t.Fatal("expected an error for a long bank name")
+	t.Run("invalid ids are rejected", func(t *testing.T) {
+		for _, raw := range []string{"abc", "0", "-1"} {
+			if _, _, err := parseBankDetails("bank", raw, ""); err == nil {
+				t.Fatalf("expected an error for bank_id %q", raw)
+			}
 		}
 	})
 
 	t.Run("non-bank modalities ignore the fields", func(t *testing.T) {
 		for _, financingType := range []string{"direct", "cash"} {
-			name, status, err := parseBankCreditDetails(financingType, "BAC", "approved")
+			id, status, err := parseBankDetails(financingType, "42", "approved")
 			if err != nil {
 				t.Fatalf("%s: unexpected error: %v", financingType, err)
 			}
-			if name != nil || status != nil {
-				t.Fatalf("%s: name = %v, status = %v; want nil, nil", financingType, name, status)
+			if id != nil || status != nil {
+				t.Fatalf("%s: id = %v, status = %v; want nil, nil", financingType, id, status)
 			}
 		}
 	})

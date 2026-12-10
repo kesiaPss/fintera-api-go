@@ -266,7 +266,7 @@ func (s *EmailService) SendContractSubmitted(ctx context.Context, contract *mode
 		PaymentTerm:   contract.PaymentTerm,
 		ReserveAmount: fmt.Sprintf("L%.2f", reserveAmount),
 		DownPayment:   fmt.Sprintf("L%.2f", downPayment),
-		CreatedAt:     contract.CreatedAt.Format("02/01/2006 15:04"),
+		CreatedAt:     models.FormatInDeployment(contract.CreatedAt, "02/01/2006 15:04"),
 		AppURL:        s.config.AppURL,
 		PortalURL:     strings.TrimRight(s.config.PortalURL, "/") + "/reserva/" + contract.GUID + "/seguimiento",
 	}
@@ -318,7 +318,7 @@ func (s *EmailService) SendReservationVoucherReminder(ctx context.Context, contr
 		ProjectName:   contract.Lot.Project.Name,
 		LotName:       contract.Lot.Name,
 		ReserveAmount: fmt.Sprintf("L%.2f", reserveAmount),
-		HoldExpiresAt: holdExpiresAt.Format("02/01/2006 15:04"),
+		HoldExpiresAt: models.FormatInDeployment(holdExpiresAt, "02/01/2006 15:04"),
 		PortalURL:     strings.TrimRight(s.config.PortalURL, "/") + "/reserva/" + contract.GUID + "/seguimiento",
 	}
 
@@ -385,7 +385,7 @@ func (s *EmailService) SendContractApproved(ctx context.Context, contract *model
 		DownPayment:      fmt.Sprintf("L%.2f", downPayment),
 		MonthlyPayment:   fmt.Sprintf("L%.2f", monthlyPayment),
 		FirstPaymentDate: firstPaymentDate,
-		ApprovedAt:       contract.ApprovedAt.Format("02/01/2006 15:04"),
+		ApprovedAt:       models.FormatInDeployment(*contract.ApprovedAt, "02/01/2006 15:04"),
 		AppURL:           s.config.AppURL,
 		PortalURL:        strings.TrimRight(s.config.PortalURL, "/") + "/mis-reservas",
 	}
@@ -507,7 +507,7 @@ func (s *EmailService) SendPaymentApproved(ctx context.Context, payment *models.
 		HasOverpayment:    overpayment > 0,
 		OverpaymentAmount: fmt.Sprintf("L%.2f", overpayment),
 		DueDate:           payment.DueDate.Format("02/01/2006"),
-		ApprovedAt:        payment.ApprovedAt.Format("02/01/2006"),
+		ApprovedAt:        models.FormatInDeployment(*payment.ApprovedAt, "02/01/2006"),
 		AppURL:            s.config.AppURL,
 	}
 

@@ -47,23 +47,24 @@ func publicTestProjects() []models.Project {
 	photoAlt := "Vista"
 	return []models.Project{
 		{
-			ID:                 1,
-			GUID:               "project-1",
-			Name:               "Residencial Los Pinos",
-			Description:        "Proyecto residencial de prueba",
-			ProjectType:        "residential",
-			Address:            "Tegucigalpa",
-			City:               &city,
-			Code:               &code,
-			CreatedAt:          createdAt,
-			InterestRate:       12.5,
-			CommissionRate:     3,
-			PricePerSquareUnit: 150,
-			MeasurementUnit:    "m2",
-			IsPublished:        true,
-			IsActive:           true,
+			ID:                           1,
+			GUID:                         "project-1",
+			Name:                         "Residencial Los Pinos",
+			Description:                  "Proyecto residencial de prueba",
+			ProjectType:                  "residential",
+			Address:                      "Tegucigalpa",
+			City:                         &city,
+			Code:                         &code,
+			CreatedAt:                    createdAt,
+			InterestRate:                 12.5,
+			CommissionRate:               3,
+			PricePerSquareUnit:           150,
+			DirectFinancingMarkupPercent: 10,
+			MeasurementUnit:              "m2",
+			IsPublished:                  true,
+			IsActive:                     true,
 			Lots: []models.Lot{
-				{ID: 1, GUID: "lot-1", Name: "Lote 1", Status: models.LotStatusAvailable, Length: 10, Width: 20, Price: 30000},
+				{ID: 1, GUID: "lot-1", Name: "Lote 1", Status: models.LotStatusAvailable, Length: 10, Width: 20, Price: 30000, Address: stringPtr("Calle Principal #12")},
 				{ID: 2, GUID: "lot-2", Name: "Lote 2", Status: models.LotStatusReserved, Length: 10, Width: 20, Price: 40000, OverridePrice: &overridePrice},
 				{ID: 3, GUID: "lot-3", Name: "Lote 3", Status: models.LotStatusFinanced, Length: 10, Width: 20, Price: 50000},
 				{ID: 4, GUID: "lot-4", Name: "Lote 4", Status: models.LotStatusFullyPaid, Length: 10, Width: 20, Price: 60000},
@@ -127,6 +128,9 @@ func TestPublicCatalogService_ListProjects(t *testing.T) {
 	if project.Code == nil || *project.Code != "RTP-2025" {
 		t.Errorf("code = %v, want RTP-2025", project.Code)
 	}
+	if project.DirectFinancingMarkupPercent != 10 {
+		t.Errorf("direct_financing_markup_percent = %v, want 10", project.DirectFinancingMarkupPercent)
+	}
 	if project.Description != "Proyecto residencial de prueba" {
 		t.Errorf("description = %q", project.Description)
 	}
@@ -173,6 +177,9 @@ func TestPublicProjectResponseLegacyProject(t *testing.T) {
 	}
 	if response.DrawingCount != 0 {
 		t.Errorf("drawing_count = %d, want 0", response.DrawingCount)
+	}
+	if response.DirectFinancingMarkupPercent != 0 {
+		t.Errorf("direct_financing_markup_percent = %v, want 0 for a legacy project", response.DirectFinancingMarkupPercent)
 	}
 	if response.Stats.TotalLots != 0 || response.Stats.AvailableLots != 0 {
 		t.Errorf("stats = %+v, want zero", response.Stats)
@@ -235,6 +242,12 @@ func TestPublicCatalogService_ListLotsAndPaymentInstructions(t *testing.T) {
 	}
 	if lots[0].MeasurementUnit == nil || *lots[0].MeasurementUnit != models.MeasurementUnitM2 {
 		t.Fatalf("measurement_unit = %v, want m2 fallback", lots[0].MeasurementUnit)
+	}
+	if lots[0].Address == nil || *lots[0].Address != "Calle Principal #12" {
+		t.Fatalf("address = %v, want the lot address", lots[0].Address)
+	}
+	if lots[1].Address != nil {
+		t.Fatalf("address = %v, want nil for a lot without address", lots[1].Address)
 	}
 
 	publicInstructions, err := service.ListPaymentInstructions(context.Background(), "project-1")

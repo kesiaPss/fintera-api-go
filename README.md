@@ -86,7 +86,7 @@ Useful URLs (assuming `PORT=8081` from `.env.example`):
 
 ```bash
 make deps          # download and tidy dependencies
-make tools         # install air, swag, migrate, golangci-lint, gosec
+make tools         # install air, swag, migrate, golangci-lint (gosec comes from go.mod tool directive)
 make dev           # hot reload with air
 make build         # build bin/api
 make run           # build and run
@@ -94,7 +94,7 @@ make test          # run all tests
 make test-cover    # coverage report
 make fmt           # go fmt
 make lint          # golangci-lint
-make security      # gosec
+make security      # go tool gosec (pinned in go.mod)
 make migrate-up    # apply migrations
 make migrate-down  # roll back one migration
 make migrate-create

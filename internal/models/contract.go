@@ -18,15 +18,19 @@ type Contract struct {
 	Amount          *float64 `gorm:"type:decimal" json:"amount"`
 	Balance         *float64 `gorm:"type:decimal" json:"balance"`
 	// Commission
-	CommissionAmount          float64    `json:"commission_amount" gorm:"type:decimal(15,2);default:0"`
-	CommissionPaidAt          *time.Time `gorm:"index" json:"commission_paid_at"`
-	CommissionPaidBy          *uint      `json:"commission_paid_by"`
-	CommissionOrigin          string     `gorm:"column:commission_origin;size:20;not null;default:direct" json:"commission_origin"`
-	CommissionAccrualDate     *time.Time `gorm:"column:commission_accrual_date;type:date" json:"commission_accrual_date"`
-	DownPayment               *float64   `gorm:"type:decimal" json:"down_payment"`
-	ReserveAmount             *float64   `gorm:"type:decimal" json:"reserve_amount"`
-	MaxPaymentDate            *time.Time `gorm:"type:date" json:"max_payment_date"` // for bank/cash: date by which customer will pay the rest
-	BankName                  *string    `gorm:"size:120" json:"bank_name"`
+	CommissionAmount      float64    `json:"commission_amount" gorm:"type:decimal(15,2);default:0"`
+	CommissionPaidAt      *time.Time `gorm:"index" json:"commission_paid_at"`
+	CommissionPaidBy      *uint      `json:"commission_paid_by"`
+	CommissionOrigin      string     `gorm:"column:commission_origin;size:20;not null;default:direct" json:"commission_origin"`
+	CommissionAccrualDate *time.Time `gorm:"column:commission_accrual_date;type:date" json:"commission_accrual_date"`
+	DownPayment           *float64   `gorm:"type:decimal" json:"down_payment"`
+	ReserveAmount         *float64   `gorm:"type:decimal" json:"reserve_amount"`
+	MaxPaymentDate        *time.Time `gorm:"type:date" json:"max_payment_date"` // for bank/cash: date by which customer will pay the rest
+	BankID                *uint      `gorm:"column:bank_id;index" json:"bank_id"`
+	BankName              *string    `gorm:"size:120" json:"bank_name"`
+	// BankReferencePercent is the registry bank's reference down-payment
+	// percentage, loaded while pricing a bank contract. It is never persisted.
+	BankReferencePercent      *float64   `gorm:"-" json:"-"`
 	BankCreditStatus          *string    `gorm:"size:30" json:"bank_credit_status"`
 	Currency                  string     `gorm:"default:HNL;not null" json:"currency"`
 	ApprovedAt                *time.Time `gorm:"index" json:"approved_at"`
@@ -37,6 +41,7 @@ type Contract struct {
 	RejectionReason           *string    `gorm:"type:text" json:"rejection_reason"`
 	TotalPaid                 float64    `gorm:"-" json:"total_paid"`             // Transient field for list view
 	NextPayment               *Payment   `gorm:"-" json:"next_payment,omitempty"` // Transient, filled by list batching
+	PaymentsInReview          int        `gorm:"-" json:"-"`                      // Transient, filled by list batching
 	DocumentPaths             *string    `gorm:"type:text" json:"document_paths"` // JSON string of document paths
 	ClosedAt                  *time.Time `json:"closed_at"`
 	ReservationReminderSentAt *time.Time `gorm:"column:reservation_reminder_sent_at" json:"-"`
@@ -82,6 +87,22 @@ const (
 	FinancingTypeBank   = "bank"
 	FinancingTypeCash   = "cash"
 )
+
+// NormalizeFinancingType trims and lowercases a financing type and reports
+// whether it is one of the supported modalities. An empty value is valid and
+// means "no filter".
+func NormalizeFinancingType(value string) (string, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	switch normalized {
+	case "",
+		FinancingTypeDirect,
+		FinancingTypeBank,
+		FinancingTypeCash:
+		return normalized, true
+	default:
+		return "", false
+	}
+}
 
 // Bank credit status constants. They describe where the customer's loan
 // application stands at reservation time.
@@ -231,6 +252,7 @@ type ContractResponse struct {
 	ReserveAmount          *float64                      `json:"reserve_amount"`
 	DownPayment            *float64                      `json:"down_payment"`
 	MaxPaymentDate         *string                       `json:"max_payment_date"`
+	BankID                 *uint                         `json:"bank_id"`
 	BankName               *string                       `json:"bank_name"`
 	BankCreditStatus       *string                       `json:"bank_credit_status"`
 	Status                 string                        `json:"status"`
@@ -239,6 +261,7 @@ type ContractResponse struct {
 	CancellationNotes      *string                       `json:"cancellation_notes"`
 	TotalInterestCollected float64                       `json:"total_interest_collected"`
 	TotalPaid              float64                       `json:"total_paid"`
+	PaymentsInReview       int                           `json:"payments_in_review"`
 	CommissionAmount       float64                       `json:"commission_amount"`
 	CommissionPaidAt       *time.Time                    `json:"commission_paid_at"`
 	CommissionPaidBy       *uint                         `json:"commission_paid_by"`
@@ -306,6 +329,7 @@ func (c *Contract) ToResponse() ContractResponse {
 		ReserveAmount:     c.ReserveAmount,
 		DownPayment:       c.DownPayment,
 		MaxPaymentDate:    DateOnlyPtr(c.MaxPaymentDate),
+		BankID:            c.BankID,
 		BankName:          c.BankName,
 		BankCreditStatus:  c.BankCreditStatus,
 		Status:            c.Status,
@@ -410,6 +434,20 @@ func (c *Contract) ToResponse() ContractResponse {
 		if payment.PaymentType == PaymentTypeReservation && resp.ReservationPayment == nil {
 			entry := paymentResp
 			resp.ReservationPayment = &entry
+		}
+	}
+
+	// Receipts waiting for review. Detail responses preload every payment, so
+	// count them directly; list responses leave Payments empty and receive the
+	// batched count from the repository.
+	resp.PaymentsInReview = c.PaymentsInReview
+	if len(c.Payments) > 0 {
+		resp.PaymentsInReview = 0
+		for _, payment := range c.Payments {
+			if payment.Status == PaymentStatusSubmitted &&
+				payment.DocumentPath != nil && *payment.DocumentPath != "" {
+				resp.PaymentsInReview++
+			}
 		}
 	}
 

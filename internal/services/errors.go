@@ -16,6 +16,11 @@ var (
 	ErrUnauthorized        = errors.New("no autorizado")
 	ErrInvalidState        = errors.New("transición de estado inválida")
 	ErrContractNotApproved = errors.New("no se puede aprobar el pago de reserva sin antes aprobar el contrato")
+	// ErrContractNotPayable rejects payments on a contract that no longer
+	// accepts money (cancelled or closed), so a receipt uploaded while a
+	// cancellation was settling can never resurrect the payment into an
+	// approveable state.
+	ErrContractNotPayable  = errors.New("el contrato no admite pagos en su estado actual")
 	ErrDuplicate           = errors.New("registro duplicado")
 	ErrInvalidRecoveryCode = errors.New("código de recuperación inválido o expirado")
 
@@ -29,6 +34,7 @@ var (
 	ErrNoActiveSellers          = errors.New("no hay vendedores activos")
 	ErrScoreOverrideInvalid     = errors.New("puntaje o motivo inválido")
 
+	ErrInvalidProjectMarkup             = errors.New("el recargo de financiamiento directo del proyecto debe estar entre 0 y 100")
 	ErrInvalidCommissionRate            = errors.New("la tasa de comisión debe estar entre 0 y 100")
 	ErrInvalidCommissionRules           = errors.New("reglas de comisión inválidas")
 	ErrCommissionExceptionMissing       = errors.New("excepción de comisión no encontrada")

@@ -40,7 +40,7 @@ type commissionsCreditEntry struct {
 // one summary block per seller, a grand total, and a final credits/net pending
 // section that reconciles payouts.
 func (s *ReportExportService) BuildCommissionsReport(ctx context.Context, filters ReportExportFilters) (*ReportDocument, error) {
-	now := time.Now()
+	now := models.BusinessNow()
 
 	startDate := ""
 	if filters.StartDate != nil {

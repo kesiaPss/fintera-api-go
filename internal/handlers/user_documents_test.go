@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sjperalta/fintera-api/internal/models"
@@ -117,7 +118,7 @@ func (m *mockDocContractRepo) MarkCommissionPaid(context.Context, uint, uint, fl
 	return 0, nil, nil
 }
 
-func (m *mockDocContractRepo) GetStats(context.Context, uint) (*repository.ContractStats, error) {
+func (m *mockDocContractRepo) GetStats(context.Context, uint, string) (*repository.ContractStats, error) {
 	return &repository.ContractStats{}, nil
 }
 
@@ -294,4 +295,22 @@ func TestDocumentPDFs_OwnerCanDownload(t *testing.T) {
 			assert.Contains(t, w.Header().Get("Content-Disposition"), "attachment")
 		})
 	}
+}
+
+// LockByID satisfies the ContractRepository locking method; the document
+// flows under test do not open transactions.
+func (m *mockDocContractRepo) LockByID(context.Context, uint) error { return nil }
+
+// UpdateBalance satisfies the column-targeted balance refresh; these tests do
+// not exercise balance updates.
+func (m *mockDocContractRepo) UpdateBalance(context.Context, uint, float64) error { return nil }
+
+// UpdateClose satisfies the column-targeted close transition; these tests do
+// not exercise closing.
+func (m *mockDocContractRepo) UpdateClose(context.Context, uint, time.Time) error { return nil }
+
+// FindByUserIDs satisfies the batched credit-score read; these tests do not
+// exercise it.
+func (m *mockDocContractRepo) FindByUserIDs(context.Context, []uint) ([]models.Contract, error) {
+	return nil, nil
 }

@@ -143,10 +143,35 @@ func IsSeller(c *gin.Context) bool {
 	return GetUserRole(c) == "seller"
 }
 
+// IsCollaborator checks if the current user is a collaborator
+func IsCollaborator(c *gin.Context) bool {
+	return GetUserRole(c) == "collaborator"
+}
+
+// IsAdminOrCollaborator checks if the current user is an administrator or a
+// collaborator. Both roles share the operational endpoint surface.
+func IsAdminOrCollaborator(c *gin.Context) bool {
+	return IsAdmin(c) || IsCollaborator(c)
+}
+
 // RequireAdmin returns a middleware that requires admin role
 func RequireAdmin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !IsAdmin(c) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"error": "No tienes acceso a esta sección",
+			})
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireAdminOrCollaborator returns a middleware that requires the admin or
+// collaborator staff role.
+func RequireAdminOrCollaborator() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !IsAdminOrCollaborator(c) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error": "No tienes acceso a esta sección",
 			})
@@ -172,14 +197,15 @@ func RequireRole(allowedRoles ...string) gin.HandlerFunc {
 	}
 }
 
-// RequireAdminSellerOrOwner returns a middleware that requires admin, seller or being the owner of the resource
+// RequireAdminSellerOrOwner returns a middleware that requires admin,
+// collaborator, seller or being the owner of the resource
 func RequireAdminSellerOrOwner() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		currentUserRole := GetUserRole(c)
 		currentUserID := GetUserID(c)
 
-		// Allow if Admin or Seller
-		if currentUserRole == "admin" || currentUserRole == "seller" {
+		// Allow if Admin, Collaborator or Seller
+		if currentUserRole == "admin" || currentUserRole == "collaborator" || currentUserRole == "seller" {
 			c.Next()
 			return
 		}
@@ -205,11 +231,13 @@ func RequireAdminSellerOrOwner() gin.HandlerFunc {
 	}
 }
 
-// RequireAdminOrOwner returns a middleware that requires admin role OR the resource owner (user_id param matches current user).
+// RequireAdminOrOwner returns a middleware that requires admin role or the resource owner (user_id param matches current user).
+// Collaborators are admitted so they can edit non-administrator profiles; the
+// handler enforces the administrator/self target policy.
 // Used for routes where only admin or the profile owner may act (e.g. update own profile), not sellers acting on other users.
 func RequireAdminOrOwner() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if IsAdmin(c) {
+		if IsAdminOrCollaborator(c) {
 			c.Next()
 			return
 		}

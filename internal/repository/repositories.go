@@ -35,6 +35,8 @@ type Repositories struct {
 	// IdentityDocument serves the DNI/RTN documents of a person and their
 	// contract links.
 	IdentityDocument IdentityDocumentRepository
+	// Bank is the financing bank registry shared by contracts and receipts.
+	Bank BankRepository
 }
 
 // TransactionRunner executes a callback with transaction-scoped repositories.
@@ -67,6 +69,7 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		Backfill:         NewBackfillRepository(db),
 		Overdue:          NewOverdueReportRepository(db),
 		IdentityDocument: NewIdentityDocumentRepository(db),
+		Bank:             NewBankRepository(db),
 	}
 }
 

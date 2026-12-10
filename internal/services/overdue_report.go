@@ -47,7 +47,7 @@ type overdueDetailLine struct {
 // rendered rows are kept, so peak memory is one batch of payments. Rows are
 // re-sorted by due date at the end, matching the previous full-load path.
 func (s *ReportExportService) BuildOverdueReport(ctx context.Context, filters ReportExportFilters) (*ReportDocument, error) {
-	now := time.Now()
+	now := models.BusinessNow()
 
 	summaries := make(map[string]*overdueBucketSummary, len(overdueBucketOrder))
 	for _, bucket := range overdueBucketOrder {

@@ -198,6 +198,29 @@ growth is limited to a few arities).
 - XLSX parity: golden checks on unzip-level structure (sheet XML merges/widths/
   styles present, cell values) for a fixed fixture document, before/after.
 
+## List endpoint projection audit
+
+The list endpoints were audited against what `FinteraUI` actually reads. The
+wide `users` rows (password hash, preferences, settings) were being loaded whole
+through preloads even though each list DTO reads a handful of columns.
+
+| Endpoint | Fields the list views read | Query change |
+| --- | --- | --- |
+| `GET /contracts` | `applicant_name`, `applicant_identity`, `balance`, `bank_name`, `created_at`, `financing_type`, `guid`, `id`, `lot_id`, `lot_name`, `next_due_date`, `next_payment*`, `project_id`, `project_name`, `status`; `created_by`/`seller_contact` on staff screens | `ApplicantUser` preload narrowed to `id, full_name, phone, identity, credit_score`; `Creator` to `id, full_name`; `Seller` to `id, full_name, phone, email`. `Lot.Project` stays (the DTO reads many lot/project columns). |
+| `GET /payments` | `contract_status`, `contract_guid`, `applicant_name`, `applicant_phone`, `applicant_identity`, `project_name`, `lot_name`, `lot_dimensions`, `approver`, `bank_name`, amounts/dates/status | `Contract.ApplicantUser` narrowed to `id, full_name, phone, identity`; `ApprovedByUser` to `id, full_name`. `Contract.Lot.Project` stays (flat DTO reads those columns). |
+| `GET /users/:id/payments` | same flat payment fields | same projection as `/payments`. |
+| `GET /assignments/pending` | seller `full_name/phone/email/address`; contract lot/project names; applicant `name/phone/email` | `Seller` narrowed to `id, full_name, phone, email, address`; `Contract.ApplicantUser` to `id, full_name, phone, email`. |
+| `GET /notifications` | notification row fields only | no preloads today; unchanged. |
+
+Decision: the audit was applied as scoped preloads rather than folding the
+associations into one JOIN. The list queries already compose dynamic joins
+(search, report scoping, applicant sort) and clone the statement for counts, so
+a hand-written join projection would make aliasing and pagination fragile while
+the dominant cost — loading every wide user column per page — is removed by the
+narrow selects. Response-shape live tests assert each DTO still carries the
+fields above. A follow-up can consolidate to joins if the query plan shows the
+extra round trips dominate.
+
 ## Risks / Trade-offs
 
 - **[StreamWriter XLSX regressions] →** fallback D5 path (plain `File` writing

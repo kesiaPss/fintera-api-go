@@ -78,10 +78,27 @@ func TestPreviewDirectAppliesReserveToPrima(t *testing.T) {
 	assert.Equal(t, 12, preview.Summary.Term)
 	assert.Greater(t, preview.Summary.Monthly, 0.0)
 
-	last := preview.Payments[len(preview.Payments)-1]
-	assert.Equal(t, models.PaymentTypeInstallment, last.PaymentType)
-	assert.Equal(t, last.DueDate.Day(), preview.Summary.DueDay)
-	assert.Equal(t, last.Amount, preview.Summary.Monthly)
+	var first, last *models.Payment
+	for i := range preview.Payments {
+		if preview.Payments[i].PaymentType != models.PaymentTypeInstallment {
+			continue
+		}
+		if first == nil {
+			first = &preview.Payments[i]
+		}
+		last = &preview.Payments[i]
+	}
+	require.NotNil(t, first)
+	assert.Equal(t, first.DueDate.Day(), preview.Summary.DueDay)
+	assert.Equal(t, first.Amount, preview.Summary.Monthly, "monthly reports the regular installment, not the last row")
+	require.NotNil(t, last)
+	var installments float64
+	for _, payment := range preview.Payments {
+		if payment.PaymentType == models.PaymentTypeInstallment {
+			installments += payment.Amount
+		}
+	}
+	assert.InDelta(t, 140000.0, installments, 0.001, "the last row absorbs the remainder so the installments sum to the financed amount")
 }
 
 func TestPreviewSkipsThePrimaRowWhenTheReserveCoversIt(t *testing.T) {

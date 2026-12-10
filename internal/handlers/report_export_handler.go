@@ -242,12 +242,13 @@ func currentMonthReportRange(now time.Time) (time.Time, time.Time) {
 }
 
 // reportExportScopeFilters builds the authorization scope shared by every
-// export. Admins see everything; sellers are limited to their own operations.
+// export. Admins and collaborators see everything; sellers are limited to their
+// own operations.
 func reportExportScopeFilters(c *gin.Context) services.ReportExportFilters {
 	userID := middleware.GetUserID(c)
 	role := middleware.GetUserRole(c)
 
-	filters := services.ReportExportFilters{FilterBySeller: role != "admin"}
+	filters := services.ReportExportFilters{FilterBySeller: role != "admin" && role != "collaborator"}
 	if filters.FilterBySeller {
 		filters.SellerID = userID
 	}
@@ -255,12 +256,13 @@ func reportExportScopeFilters(c *gin.Context) services.ReportExportFilters {
 }
 
 // parseReportExportFilters builds the shared report filters. Sellers are always
-// scoped to their own operations; admins see everything unless applySellerID is
-// set and they pass a seller_id, in which case the export is scoped to that
-// seller. When defaultToCurrentMonth is set and both dates are missing (the
-// monthly operations and income-flow reports), the range defaults to the
-// current calendar month so those exports never load the entire history.
-// applyProject is false for reports that do not support a project filter.
+// scoped to their own operations; admins and collaborators see everything
+// unless applySellerID is set and they pass a seller_id, in which case the
+// export is scoped to that seller. When defaultToCurrentMonth is set and both
+// dates are missing (the monthly operations and income-flow reports), the range
+// defaults to the current calendar month so those exports never load the entire
+// history. applyProject is false for reports that do not support a project
+// filter.
 func parseReportExportFilters(c *gin.Context, defaultToCurrentMonth, applyProject, applySellerID bool, now time.Time) (services.ReportExportFilters, error) {
 	filters := reportExportScopeFilters(c)
 

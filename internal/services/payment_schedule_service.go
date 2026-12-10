@@ -132,11 +132,11 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 	remainingAmount := *contract.Amount - *contract.DownPayment
 
 	if remainingAmount > 0 && contract.PaymentTerm > 0 {
-		// Avoid cents in installments: Use Floor to get a round number for base installments
-		baseInstallment := math.Floor(remainingAmount / float64(contract.PaymentTerm))
-
-		// The first payment picks up the remainder/difference
-		firstInstallmentAmount := remainingAmount - (baseInstallment * float64(contract.PaymentTerm-1))
+		// Regular installments are rounded to the nearest 100; the last row
+		// absorbs the remainder. Tiny plans whose rounded base would erase the
+		// plan fall back to the exact division.
+		baseInstallment := installmentBase(remainingAmount, contract.PaymentTerm)
+		lastInstallmentAmount := roundCents(remainingAmount - baseInstallment*float64(contract.PaymentTerm-1))
 
 		// Start installments 1 month after approval
 		firstInstallmentDate := now.AddDate(0, 1, 0)
@@ -144,10 +144,9 @@ func (s *PaymentScheduleService) GenerateSchedule(ctx context.Context, contract 
 		for i := 0; i < contract.PaymentTerm; i++ {
 			dueDate := firstInstallmentDate.AddDate(0, i, 0)
 
-			// First payment gets the remainder, others get the base rounded amount
 			amount := baseInstallment
-			if i == 0 {
-				amount = firstInstallmentAmount
+			if i == contract.PaymentTerm-1 {
+				amount = lastInstallmentAmount
 			}
 
 			installment := models.Payment{
@@ -188,7 +187,10 @@ type FinancingPreview struct {
 // FinancingPreviewSummary carries the figures the portals print next to the
 // schedule rows.
 type FinancingPreviewSummary struct {
-	PaymentCount  int
+	PaymentCount int
+	// ListPrice is the lot price before a direct markup; Price is the priced
+	// amount the plan amortizes.
+	ListPrice     float64
 	Price         float64
 	Reserve       float64
 	DownPayment   float64
@@ -216,6 +218,7 @@ func (s *PaymentScheduleService) Preview(ctx context.Context, contract *models.C
 
 	summary := FinancingPreviewSummary{
 		PaymentCount:  len(payments),
+		ListPrice:     price,
 		Price:         price,
 		Reserve:       reserve,
 		DownPayment:   downPayment,
@@ -256,9 +259,9 @@ func (s *PaymentScheduleService) Preview(ctx context.Context, contract *models.C
 		}
 	}
 
-	// The base installment is the recurring one: the schedule puts the
-	// remainder on the first row, so the last row carries the base amount.
-	for i := len(payments) - 1; i >= 0; i-- {
+	// The base installment is the recurring one: the last row absorbs the
+	// remainder, so the first installment carries the regular amount.
+	for i := 0; i < len(payments); i++ {
 		if payments[i].PaymentType == models.PaymentTypeInstallment {
 			summary.Monthly = payments[i].Amount
 			summary.DueDay = payments[i].DueDate.Day()
@@ -320,4 +323,124 @@ func ResolveBankPaymentDate(contract *models.Contract, now time.Time) bool {
 	provisional := ProvisionalBankDate(now)
 	contract.MaxPaymentDate = &provisional
 	return true
+}
+
+// roundCents keeps money at two decimals so a regenerated plan sums exactly to
+// the financed amount instead of drifting by float noise.
+func roundCents(value float64) float64 {
+	return math.Round(value*100) / 100
+}
+
+// installmentBase is the recurring installment: the financed amount over the
+// term rounded to the nearest 100. When that base would be zero or would leave
+// a negative last row, the exact division is used so tiny plans still generate.
+func installmentBase(financed float64, term int) float64 {
+	if term <= 0 {
+		return 0
+	}
+	base := roundToNearest(financed/float64(term), 100)
+	if base <= 0 || base*float64(term-1) >= financed {
+		return roundCents(financed / float64(term))
+	}
+	return base
+}
+
+// RebuildUnpaidOptions carries how much of the plan is already settled.
+type RebuildUnpaidOptions struct {
+	// PaidInstallments / PaidInstallmentsAmount describe the installments that
+	// are already paid; the regenerated ones amortize the remainder.
+	PaidInstallments       int
+	PaidInstallmentsAmount float64
+	// SkipPrimaBalance avoids reissuing a prima row that was already paid.
+	SkipPrimaBalance bool
+	// BankRemaining overrides the balance payment for bank/cash contracts after
+	// subtracting what was already paid.
+	BankRemaining *float64
+}
+
+// RebuildUnpaid reissues the unpaid part of a plan after a negotiated change.
+// The caller keeps the paid rows and the reservation row; they never appear
+// here. anchor is the first unpaid due date the old plan had; a zero anchor
+// falls back to the policy window from the business calendar. Direct
+// installments amortize the remaining financed amount over the remaining term
+// and start one month after the anchor, with the last one absorbing the cents
+// remainder; bank and cash keep their single balance payment.
+func (s *PaymentScheduleService) RebuildUnpaid(contract *models.Contract, anchor time.Time, opts RebuildUnpaidOptions) ([]models.Payment, error) {
+	if contract == nil || contract.Amount == nil || contract.DownPayment == nil || contract.ReserveAmount == nil {
+		return nil, fmt.Errorf("contract amounts are required")
+	}
+	policy := models.SettingsPolicySnapshot()
+	now := models.BusinessNow()
+	if anchor.IsZero() {
+		days := policy.DownPaymentDueDays
+		if *contract.ReserveAmount > 0 {
+			days = policy.DownPaymentDueDaysWithReservation
+		}
+		anchor = now.AddDate(0, 0, days)
+	}
+
+	var payments []models.Payment
+	primaBalance := *contract.DownPayment - *contract.ReserveAmount
+	if !opts.SkipPrimaBalance && primaBalance > 0 {
+		payments = append(payments, models.Payment{
+			ContractID:  contract.ID,
+			Amount:      primaBalance,
+			DueDate:     anchor,
+			Status:      models.PaymentStatusPending,
+			PaymentType: models.PaymentTypeDownPayment,
+			Description: stringPtr("Pago Inicial"),
+		})
+	}
+
+	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
+	if ft == models.FinancingTypeBank || ft == models.FinancingTypeCash {
+		remaining := *contract.Amount - *contract.ReserveAmount
+		if *contract.DownPayment > 0 {
+			remaining = *contract.Amount - *contract.DownPayment
+		}
+		if opts.BankRemaining != nil {
+			remaining = *opts.BankRemaining
+		}
+		dueMax := now.AddDate(0, policy.CashPaymentDueMonths, 0)
+		if ft == models.FinancingTypeBank {
+			dueMax = ProvisionalBankDate(now)
+		}
+		if contract.MaxPaymentDate != nil {
+			dueMax = time.Date(contract.MaxPaymentDate.Year(), contract.MaxPaymentDate.Month(), contract.MaxPaymentDate.Day(), 0, 0, 0, 0, time.UTC)
+		}
+		if remaining > 0 {
+			payments = append(payments, models.Payment{
+				ContractID:  contract.ID,
+				Amount:      roundCents(remaining),
+				DueDate:     dueMax,
+				Status:      models.PaymentStatusPending,
+				PaymentType: models.PaymentTypeFull,
+				Description: stringPtr("Saldo restante"),
+			})
+		}
+		return payments, nil
+	}
+
+	financed := *contract.Amount - *contract.DownPayment - opts.PaidInstallmentsAmount
+	term := contract.PaymentTerm - opts.PaidInstallments
+	if financed > 0 && term > 0 {
+		base := installmentBase(financed, term)
+		for i := 0; i < term; i++ {
+			amount := base
+			if i == term-1 {
+				amount = roundCents(financed - base*float64(term-1))
+			}
+			payments = append(payments, models.Payment{
+				ContractID:  contract.ID,
+				Amount:      amount,
+				DueDate:     anchor.AddDate(0, i+1, 0),
+				Status:      models.PaymentStatusPending,
+				PaymentType: models.PaymentTypeInstallment,
+				Description: stringPtr(fmt.Sprintf("Cuota %d de %d", opts.PaidInstallments+i+1, contract.PaymentTerm)),
+			})
+		}
+	} else if financed > 0 {
+		return nil, fmt.Errorf("el plazo debe ser mayor que las cuotas ya pagadas")
+	}
+	return payments, nil
 }

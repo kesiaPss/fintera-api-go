@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/sjperalta/fintera-api/internal/models"
@@ -10,16 +11,41 @@ import (
 // Pricing error codes returned to the API when a contract violates the
 // reservation-pricing policy.
 const (
-	PricingErrDownPaymentBelowMinimum = "DOWN_PAYMENT_BELOW_MINIMUM"
-	PricingErrDownPaymentAboveMaximum = "DOWN_PAYMENT_ABOVE_MAXIMUM"
-	PricingErrReserveBelowMinPercent  = "RESERVE_BELOW_MINIMUM_PERCENT"
-	PricingErrReserveAboveDownPayment = "RESERVE_ABOVE_DOWN_PAYMENT"
-	PricingErrPaymentTermOutOfRange   = "PAYMENT_TERM_OUT_OF_RANGE"
+	PricingErrDownPaymentBelowMinimum       = "DOWN_PAYMENT_BELOW_MINIMUM"
+	PricingErrDownPaymentAboveMaximum       = "DOWN_PAYMENT_ABOVE_MAXIMUM"
+	PricingErrReserveBelowMinPercent        = "RESERVE_BELOW_MINIMUM_PERCENT"
+	PricingErrReserveAboveDownPayment       = "RESERVE_ABOVE_DOWN_PAYMENT"
+	PricingErrPaymentTermOutOfRange         = "PAYMENT_TERM_OUT_OF_RANGE"
+	PricingErrDownPaymentPercentFixedByBank = "DOWN_PAYMENT_PERCENT_FIXED_BY_BANK"
 )
 
 // moneyTolerance absorbs float noise when comparing currency amounts that are
 // stored with two decimals.
 const moneyTolerance = 0.005
+
+// BankPrima is the fixed prima a registry bank requires: the price times its
+// reference percentage, rounded to cents.
+func BankPrima(amount, percent float64) float64 {
+	return roundCents(amount * percent / 100)
+}
+
+// ApplyDirectMarkup prices direct financing: the list price plus the project
+// markup, rounded to the nearest 1,000. A 0% markup keeps the exact list price
+// so projects created before the policy never change price.
+func ApplyDirectMarkup(listPrice, percent float64) float64 {
+	if percent == 0 {
+		return listPrice
+	}
+	return roundToNearest(listPrice*(1+percent/100), 1000)
+}
+
+// roundToNearest rounds a value to the given step (for example 1,000 or 100).
+func roundToNearest(value, step float64) float64 {
+	if step <= 0 {
+		return value
+	}
+	return math.Round(value/step) * step
+}
 
 // PricingError is a typed validation failure with the stable API code and the
 // extra JSON fields the client needs to explain it.
@@ -51,6 +77,34 @@ func ValidateContractPricing(contract *models.Contract) error {
 	}
 	ft := strings.ToLower(strings.TrimSpace(contract.FinancingType))
 	if ft == models.FinancingTypeBank {
+		if contract.BankID != nil && contract.BankReferencePercent != nil {
+			prima := floatValue(contract.DownPayment)
+			amount := floatValue(contract.Amount)
+			if amount > 0 {
+				expected := BankPrima(amount, *contract.BankReferencePercent)
+				if math.Abs(prima-expected) > moneyTolerance {
+					return pricingError(
+						PricingErrDownPaymentPercentFixedByBank,
+						fmt.Sprintf("la prima del banco está fijada en %.2f%% del precio", *contract.BankReferencePercent),
+						map[string]any{
+							"bank_reference_percent": *contract.BankReferencePercent,
+							"down_payment":           expected,
+						},
+					)
+				}
+			}
+			policy := models.SettingsPolicySnapshot()
+			_, _, reservePercent, ok := pricingPolicy(policy)
+			if !ok {
+				return nil
+			}
+			if reserve := floatValue(contract.ReserveAmount); reserve > 0 {
+				if err := checkReserveAgainstPrima(reserve, prima, reservePercent); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		if contract.DownPayment == nil || *contract.DownPayment <= 0 {
 			// Legacy bank contract: no prima to amortize, nothing to check here.
 			return nil

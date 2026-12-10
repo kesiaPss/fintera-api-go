@@ -56,6 +56,8 @@ func (h *ContractHandler) SendReminder(c *gin.Context) {
 // @Param per_page query int false "Items per page" default(20)
 // @Param search_term query string false "Search term"
 // @Param status query string false "Filter by status"
+// @Param financing_type query string false "Filter by financing type: direct, bank or cash"
+// @Param bank_name query string false "Filter by bank or financier name (partial, case-insensitive)"
 // @Param seller_id query int false "Admin only: restrict to one seller's contracts"
 // @Success 200 {object} map[string]interface{}
 // @Security BearerAuth
@@ -72,13 +74,22 @@ func (h *ContractHandler) Index(c *gin.Context) {
 	if endDate := c.Query("end_date"); endDate != "" {
 		query.Filters["end_date"] = endDate
 	}
+	// Financing type narrows the list and the KPI row; an unknown value is
+	// ignored instead of returning an empty page. Bank name is a free-text
+	// match because contracts store the bank as entered by the customer.
+	if financingType, ok := models.NormalizeFinancingType(c.Query("financing_type")); ok && financingType != "" {
+		query.Filters["financing_type"] = financingType
+	}
+	if bankName := strings.TrimSpace(c.Query("bank_name")); bankName != "" {
+		query.Filters["bank_name"] = bankName
+	}
 	query.UserID = middleware.GetUserID(c)
-	query.IsAdmin = middleware.IsAdmin(c)
+	query.IsAdmin = middleware.IsAdmin(c) || middleware.IsCollaborator(c)
 	if middleware.GetUserRole(c) == "seller" {
 		query.FilterBySeller = true
 	}
-	// Admins can scope the list to one seller's book (the portfolio page links
-	// here). Sellers keep their own implicit scope.
+	// Admins and collaborators can scope the list to one seller's book (the
+	// portfolio page links here). Sellers keep their own implicit scope.
 	if query.IsAdmin {
 		if sellerID := c.Query("seller_id"); sellerID != "" {
 			if parsed, err := strconv.ParseUint(sellerID, 10, 32); err == nil {
@@ -114,26 +125,29 @@ func (h *ContractHandler) Index(c *gin.Context) {
 }
 
 // @Summary Get Contract Stats
-// @Description Get contract statistics: status counts plus active outstanding and overdue amounts. Admins may scope them to one seller with seller_id.
+// @Description Get contract statistics: status counts plus active outstanding and overdue amounts. Admins and collaborators may scope them to one seller with seller_id.
 // @Tags Contracts
 // @Accept json
 // @Produce json
-// @Param seller_id query int false "Admin only: scope the counts to one seller's contracts"
+// @Param seller_id query int false "Admin or collaborator only: scope the counts to one seller's contracts"
+// @Param financing_type query string false "Filter the counts by financing type: direct, bank or cash"
 // @Success 200 {object} repository.ContractStats
 // @Security BearerAuth
 // @Router /contracts/stats [get]
 func (h *ContractHandler) GetStats(c *gin.Context) {
-	// Only admins may scope the counts, and the parameter never widens a
-	// seller's view: non-admins keep the deployment-wide numbers they had.
+	// Only admins and collaborators may scope the counts, and the parameter
+	// never widens a seller's view: non-admins keep the deployment-wide numbers
+	// they had.
 	var sellerID uint
-	if middleware.IsAdmin(c) {
+	if middleware.IsAdminOrCollaborator(c) {
 		if value := c.Query("seller_id"); value != "" {
 			if parsed, err := strconv.ParseUint(value, 10, 32); err == nil {
 				sellerID = uint(parsed)
 			}
 		}
 	}
-	stats, err := h.contractService.GetStats(c.Request.Context(), sellerID)
+	financingType, _ := models.NormalizeFinancingType(c.Query("financing_type"))
+	stats, err := h.contractService.GetStats(c.Request.Context(), sellerID, financingType)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -179,12 +193,12 @@ func (h *ContractHandler) ShowByGUID(c *gin.Context) {
 		return
 	}
 	role := middleware.GetUserRole(c)
-	if role != "admin" && role != "seller" && contract.ApplicantUserID != middleware.GetUserID(c) {
+	if role != models.RoleAdmin && role != models.RoleCollaborator && role != models.RoleSeller && contract.ApplicantUserID != middleware.GetUserID(c) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "No tienes acceso a esta reserva"})
 		return
 	}
 	resp := contract.ToResponse()
-	if role == "user" {
+	if role == models.RoleUser {
 		resp = resp.RedactForCustomer()
 	}
 	c.JSON(http.StatusOK, gin.H{"contract": resp})
@@ -316,7 +330,7 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 	// bank check the declared prima's window and the reserve's share of it;
 	// cash checks the reserve against the prima the policy derives.
 	maxPaymentDateStr := strings.TrimSpace(c.Request.FormValue("contract[max_payment_date]"))
-	bankName := strings.TrimSpace(c.Request.FormValue("contract[bank_name]"))
+	bankIDStr := strings.TrimSpace(c.Request.FormValue("contract[bank_id]"))
 	bankCreditStatusStr := strings.TrimSpace(c.Request.FormValue("contract[bank_credit_status]"))
 	note := c.Request.FormValue("contract[note]")
 	applicantUserIDStr := c.Request.FormValue("contract[applicant_user_id]")
@@ -357,8 +371,9 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 		return
 	}
 
-	// Bank details only apply to bank financing. Empty means "not provided".
-	bankNamePtr, bankCreditStatusPtr, err := parseBankCreditDetails(financingType, bankName, bankCreditStatusStr)
+	// Bank details only apply to bank financing. New bank reservations must
+	// reference a registry bank; the readable name is derived by the service.
+	bankIDPtr, bankCreditStatusPtr, err := parseBankDetails(financingType, bankIDStr, bankCreditStatusStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -528,7 +543,7 @@ func (h *ContractHandler) create(c *gin.Context, lotID uint, guest bool) {
 		ReserveAmount:    &reserveAmount,
 		DownPayment:      &downPayment,
 		MaxPaymentDate:   maxPaymentDate,
-		BankName:         bankNamePtr,
+		BankID:           bankIDPtr,
 		BankCreditStatus: bankCreditStatusPtr,
 		Note:             &note,
 		Status:           models.ContractStatusPending,
@@ -613,11 +628,37 @@ func writeContractCreationError(c *gin.Context, err error, guest bool) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "No hay vendedores activos", "code": "NO_ACTIVE_SELLERS"})
 		return
 	}
+	if errors.Is(err, services.ErrBankRequired) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "BANK_REQUIRED"})
+		return
+	}
+	if errors.Is(err, services.ErrBankInactive) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "BANK_INACTIVE"})
+		return
+	}
+	if errors.Is(err, services.ErrBankNotFound) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "BANK_NOT_FOUND"})
+		return
+	}
 	if guest && strings.Contains(strings.ToLower(err.Error()), "no está disponible") {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "El lote ya no está disponible", "code": "LOT_UNAVAILABLE"})
 		return
 	}
 	writeIdentityDocumentError(c, err)
+}
+
+// writeContractBankError maps a bank registry rejection to a 400.
+func writeContractBankError(c *gin.Context, err error) {
+	code := "BANK_INVALID"
+	switch {
+	case errors.Is(err, services.ErrBankRequired):
+		code = "BANK_REQUIRED"
+	case errors.Is(err, services.ErrBankInactive):
+		code = "BANK_INACTIVE"
+	case errors.Is(err, services.ErrBankNotFound):
+		code = "BANK_NOT_FOUND"
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": code})
 }
 
 // collectContractUploads reads the files of a contract creation request and
@@ -708,6 +749,7 @@ type UpdateContractRequest struct {
 	ReserveAmount    *float64 `json:"reserve_amount"`
 	DownPayment      *float64 `json:"down_payment"`
 	MaxPaymentDate   *string  `json:"max_payment_date"` // YYYY-MM-DD; for bank/cash
+	BankID           *uint    `json:"bank_id"`
 	BankName         *string  `json:"bank_name"`
 	BankCreditStatus *string  `json:"bank_credit_status"`
 	Note             *string  `json:"note"`
@@ -724,6 +766,7 @@ func hasNestedContractFields(req UpdateContractRequest) bool {
 		req.ReserveAmount != nil ||
 		req.DownPayment != nil ||
 		req.MaxPaymentDate != nil ||
+		req.BankID != nil ||
 		req.BankName != nil ||
 		req.BankCreditStatus != nil
 }
@@ -876,7 +919,18 @@ func (h *ContractHandler) Update(c *gin.Context) {
 	}
 
 	if strings.EqualFold(contract.FinancingType, models.FinancingTypeBank) {
-		if req.BankName != nil {
+		if req.BankID != nil {
+			bank, err := h.contractService.ResolveActiveBank(c.Request.Context(), *req.BankID)
+			if err != nil {
+				writeContractBankError(c, err)
+				return
+			}
+			name := bank.Name
+			contract.BankID = &bank.ID
+			contract.BankName = &name
+		} else if req.BankName != nil && contract.BankID == nil {
+			// Legacy contracts keep their free-text bank until they move to
+			// the registry.
 			trimmed := strings.TrimSpace(*req.BankName)
 			if trimmed == "" {
 				contract.BankName = nil
@@ -946,7 +1000,7 @@ func (h *ContractHandler) Update(c *gin.Context) {
 // @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/schedule/repair [post]
 func (h *ContractHandler) RepairSchedule(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
-	contract, err := h.contractService.RepairSchedule(c.Request.Context(), uint(id))
+	contract, err := h.contractService.RepairSchedule(c.Request.Context(), uint(id), middleware.GetUserID(c))
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
@@ -961,14 +1015,56 @@ func (h *ContractHandler) RepairSchedule(c *gin.Context) {
 // @Param contract_id path int true "Contract ID"
 // @Param project_id path int true "Project ID"
 // @Param lot_id path int true "Lot ID"
+// @Param request body approveConditionsRequest false "Optional negotiated conditions applied before approval"
 // @Success 200 {object} models.ContractResponse
 // @Security BearerAuth
 // @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id}/approve [post]
+type approveConditionsRequest struct {
+	LotPrice           *float64 `json:"lot_price"`
+	DownPaymentPercent *float64 `json:"down_payment_percent"`
+	ReserveAmount      *float64 `json:"reserve_amount"`
+	PaymentTerm        *int     `json:"payment_term"`
+}
+
 func (h *ContractHandler) Approve(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
-	contract, err := h.contractService.Approve(c.Request.Context(), uint(id))
+	var conditions *services.ApproveConditionsInput
+	if c.Request != nil && c.Request.Body != nil && c.Request.ContentLength != 0 {
+		var req approveConditionsRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Formato JSON inválido: " + err.Error()})
+			return
+		}
+		if req.LotPrice != nil || req.DownPaymentPercent != nil ||
+			req.ReserveAmount != nil || req.PaymentTerm != nil {
+			conditions = &services.ApproveConditionsInput{
+				LotPrice:           req.LotPrice,
+				DownPaymentPercent: req.DownPaymentPercent,
+				ReserveAmount:      req.ReserveAmount,
+				PaymentTerm:        req.PaymentTerm,
+			}
+		}
+	}
+
+	var contract *models.Contract
+	var err error
+	if conditions != nil {
+		contract, err = h.contractService.ApproveWithConditions(c.Request.Context(), uint(id), middleware.GetUserID(c), conditions)
+	} else {
+		contract, err = h.contractService.Approve(c.Request.Context(), uint(id), middleware.GetUserID(c))
+	}
 	if err != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		switch {
+		case errors.Is(err, services.ErrReservationLocked):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "RESERVATION_LOCKED"})
+		case errors.Is(err, services.ErrInvalidConditionsPrice):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		default:
+			if writePricingError(c, err) {
+				return
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		}
 		return
 	}
 	// Reload so the response includes the generated payment schedule and the
@@ -1057,7 +1153,7 @@ func (h *ContractHandler) Reject(c *gin.Context) {
 		return
 	}
 
-	contract, err := h.contractService.Reject(c.Request.Context(), uint(id), req.Reason)
+	contract, err := h.contractService.Reject(c.Request.Context(), uint(id), req.Reason, middleware.GetUserID(c))
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
@@ -1175,7 +1271,7 @@ func (h *ContractHandler) CapitalRepayment(c *gin.Context) {
 // @Router /projects/{project_id}/lots/{lot_id}/contracts/{contract_id} [delete]
 func (h *ContractHandler) Delete(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("contract_id"), 10, 32)
-	if err := h.contractService.DeleteRejected(c.Request.Context(), uint(id)); err != nil {
+	if err := h.contractService.DeleteRejected(c.Request.Context(), uint(id), middleware.GetUserID(c)); err != nil {
 		if err.Error() == "record not found" || strings.Contains(err.Error(), "not found") {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Contrato no encontrado"})
 			return
@@ -1323,21 +1419,23 @@ func parseMaxPaymentDate(financingType, raw string) (*time.Time, error) {
 	return &parsed, nil
 }
 
-// parseBankCreditDetails normalizes the optional bank fields reported by the
+// parseBankDetails normalizes the optional bank fields reported by the
 // customer. Bank fields only apply to bank financing; other modalities get
-// nulls so no meaningless data is stored.
-func parseBankCreditDetails(financingType, bankName, creditStatus string) (*string, *string, error) {
+// nulls so no meaningless data is stored. The name is derived from the registry
+// by the service, so only the id and the credit status are parsed here.
+func parseBankDetails(financingType, rawBankID, creditStatus string) (*uint, *string, error) {
 	if financingType != models.FinancingTypeBank {
 		return nil, nil, nil
 	}
 
-	name := strings.TrimSpace(bankName)
-	var namePtr *string
-	if name != "" {
-		if len([]rune(name)) > maxBankNameLength {
-			return nil, nil, errors.New("el nombre del banco no puede superar los 120 caracteres")
+	var bankID *uint
+	if raw := strings.TrimSpace(rawBankID); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || parsed == 0 {
+			return nil, nil, errors.New("bank_id inválido")
 		}
-		namePtr = &name
+		value := uint(parsed)
+		bankID = &value
 	}
 
 	normalized, ok := models.NormalizeBankCreditStatus(creditStatus)
@@ -1348,5 +1446,69 @@ func parseBankCreditDetails(financingType, bankName, creditStatus string) (*stri
 	if normalized != "" {
 		statusPtr = &normalized
 	}
-	return namePtr, statusPtr, nil
+	return bankID, statusPtr, nil
+}
+
+type adjustConditionsRequest struct {
+	LotPrice           *float64 `json:"lot_price"`
+	DownPaymentPercent *float64 `json:"down_payment_percent"`
+	ReserveAmount      *float64 `json:"reserve_amount"`
+	PaymentTerm        *int     `json:"payment_term"`
+}
+
+// @Summary Adjust Contract Conditions
+// @Description Recalculate the negotiated lot price and prima of an approved or signed contract and regenerate only its unpaid schedule rows (Admin). Paid rows and the reservation are preserved; the change is audited.
+// @Tags Contracts
+// @Accept json
+// @Produce json
+// @Param guid path string true "Contract GUID"
+// @Param request body adjustConditionsRequest true "Negotiated price, prima, reservation and term"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 404 {object} map[string]string
+// @Failure 409 {object} map[string]interface{}
+// @Failure 422 {object} map[string]string
+// @Security BearerAuth
+// @Router /contracts/{guid}/conditions [patch]
+func (h *ContractHandler) AdjustConditions(c *gin.Context) {
+	guid := c.Param("guid")
+	var req adjustConditionsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Formato JSON inválido: " + err.Error()})
+		return
+	}
+	if req.LotPrice == nil || req.DownPaymentPercent == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lot_price y down_payment_percent son requeridos"})
+		return
+	}
+
+	updated, err := h.contractService.AdjustConditions(c.Request.Context(), guid, services.ContractConditionsInput{
+		LotPrice:           *req.LotPrice,
+		DownPaymentPercent: *req.DownPaymentPercent,
+		ReserveAmount:      req.ReserveAmount,
+		PaymentTerm:        req.PaymentTerm,
+		ActorID:            middleware.GetUserID(c),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrPaymentsInReview):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PAYMENTS_IN_REVIEW"})
+		case errors.Is(err, services.ErrReservationLocked):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "RESERVATION_LOCKED"})
+		case errors.Is(err, services.ErrConditionsState):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		case errors.Is(err, services.ErrInvalidConditionsPrice):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		case errors.Is(err, services.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "Contrato no encontrado"})
+		default:
+			if writePricingError(c, err) {
+				return
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"contract": updated.ToResponse(), "message": "Condiciones actualizadas y calendario regenerado"})
 }

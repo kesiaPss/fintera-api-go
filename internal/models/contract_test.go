@@ -5,6 +5,25 @@ import (
 	"time"
 )
 
+func TestContractResponseExposesTheRegistryBank(t *testing.T) {
+	bankID := uint(4)
+	bankName := "BAC Credomatic"
+	contract := Contract{ID: 1, BankID: &bankID, BankName: &bankName}
+	response := contract.ToResponse()
+	if response.BankID == nil || *response.BankID != bankID {
+		t.Errorf("bank_id = %v, want %d", response.BankID, bankID)
+	}
+	if response.BankName == nil || *response.BankName != bankName {
+		t.Errorf("bank_name = %v, want %q", response.BankName, bankName)
+	}
+
+	legacyContract := Contract{ID: 1}
+	legacy := legacyContract.ToResponse()
+	if legacy.BankID != nil {
+		t.Errorf("legacy bank_id = %v, want nil", legacy.BankID)
+	}
+}
+
 func TestContractResponse_HoldExpiresAt(t *testing.T) {
 	previous := SettingsPolicySnapshot()
 	t.Cleanup(func() { restorePolicy(t, previous.HoldHours) })
@@ -167,6 +186,34 @@ func TestContractResponse_NextPayment(t *testing.T) {
 	contract.Status = ContractStatusCancelled
 	if got := contract.ToResponse().NextPayment; got != nil {
 		t.Fatalf("cancelled contract next_payment = %+v, want nil", got)
+	}
+}
+
+func TestContractResponse_PaymentsInReview(t *testing.T) {
+	document := "receipts/2026/11/voucher.pdf"
+	empty := ""
+	contract := Contract{
+		ID:     7,
+		Status: ContractStatusApproved,
+		Payments: []Payment{
+			{Status: PaymentStatusSubmitted, DocumentPath: &document},
+			{Status: PaymentStatusSubmitted, DocumentPath: &empty},
+			{Status: PaymentStatusPending, DocumentPath: &document},
+			{Status: PaymentStatusSubmitted},
+		},
+	}
+	if got := contract.ToResponse().PaymentsInReview; got != 1 {
+		t.Fatalf("payments_in_review from preloaded payments = %d, want 1", got)
+	}
+
+	batched := Contract{ID: 8, PaymentsInReview: 3}
+	if got := batched.ToResponse().PaymentsInReview; got != 3 {
+		t.Fatalf("payments_in_review from transient field = %d, want 3", got)
+	}
+
+	withoutReceipts := Contract{ID: 9}
+	if got := withoutReceipts.ToResponse().PaymentsInReview; got != 0 {
+		t.Fatalf("payments_in_review without receipts = %d, want 0", got)
 	}
 }
 

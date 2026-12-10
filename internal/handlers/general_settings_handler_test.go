@@ -258,14 +258,23 @@ func TestGeneralSettingsResponseExposesPolicyAndCapabilityFlag(t *testing.T) {
 	if settings.DefaultCurrency != "HNL" || settings.DefaultLocale != "es" || settings.Timezone != "America/Tegucigalpa" {
 		t.Errorf("regional defaults = %s/%s/%s", settings.DefaultCurrency, settings.DefaultLocale, settings.Timezone)
 	}
-	if settings.DownPaymentMinPercent != 20 || settings.DownPaymentMaxPercent != 80 {
-		t.Errorf("prima percents = %v/%v, want 20/80", settings.DownPaymentMinPercent, settings.DownPaymentMaxPercent)
+	if settings.DownPaymentMinPercent != 10 || settings.DownPaymentMaxPercent != 80 {
+		t.Errorf("prima percents = %v/%v, want 10/80", settings.DownPaymentMinPercent, settings.DownPaymentMaxPercent)
+	}
+	if settings.DownPaymentDefaultPercent != 50 {
+		t.Errorf("default prima = %v, want 50", settings.DownPaymentDefaultPercent)
 	}
 	if settings.PaymentTermMin != 3 || settings.PaymentTermMax != 24 {
 		t.Errorf("term range = %d/%d, want 3/24", settings.PaymentTermMin, settings.PaymentTermMax)
 	}
 	if settings.ReservationMinPercent != 50 {
 		t.Errorf("reservation min percent = %v, want 50", settings.ReservationMinPercent)
+	}
+	if settings.ReservationTargetAmount != 100000 {
+		t.Errorf("reservation target = %v, want 100000", settings.ReservationTargetAmount)
+	}
+	if settings.DirectFinancingMarkupPercent != 10 {
+		t.Errorf("direct markup = %v, want 10", settings.DirectFinancingMarkupPercent)
 	}
 }
 
@@ -279,10 +288,13 @@ func TestGeneralSettingsPricingKeysRoundTripAndReject(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(`{
 		"settings": {
 			"down_payment_min_percent": 25,
+			"down_payment_default_percent": 60,
 			"down_payment_max_percent": 75,
 			"payment_term_min": 6,
 			"payment_term_max": 48,
-			"reservation_min_percent": 40
+			"reservation_min_percent": 40,
+			"reservation_target_amount": 150000,
+			"direct_financing_markup_percent": 15
 		}
 	}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -296,16 +308,30 @@ func TestGeneralSettingsPricingKeysRoundTripAndReject(t *testing.T) {
 	if settings.DownPaymentMinPercent != 25 || settings.DownPaymentMaxPercent != 75 {
 		t.Errorf("prima percents = %v/%v, want 25/75", settings.DownPaymentMinPercent, settings.DownPaymentMaxPercent)
 	}
+	if settings.DownPaymentDefaultPercent != 60 {
+		t.Errorf("default prima = %v, want 60", settings.DownPaymentDefaultPercent)
+	}
 	if settings.PaymentTermMin != 6 || settings.PaymentTermMax != 48 {
 		t.Errorf("term range = %d/%d, want 6/48", settings.PaymentTermMin, settings.PaymentTermMax)
 	}
 	if settings.ReservationMinPercent != 40 {
 		t.Errorf("reservation min percent = %v, want 40", settings.ReservationMinPercent)
 	}
+	if settings.ReservationTargetAmount != 150000 {
+		t.Errorf("reservation target = %v, want 150000", settings.ReservationTargetAmount)
+	}
+	if settings.DirectFinancingMarkupPercent != 15 {
+		t.Errorf("direct markup = %v, want 15", settings.DirectFinancingMarkupPercent)
+	}
 
 	invalid := []string{
+		`{"settings": {"reservation_target_amount": -1}}`,
+		`{"settings": {"direct_financing_markup_percent": -1}}`,
+		`{"settings": {"direct_financing_markup_percent": 101}}`,
 		`{"settings": {"down_payment_min_percent": 90, "down_payment_max_percent": 80}}`,
 		`{"settings": {"down_payment_min_percent": 0}}`,
+		`{"settings": {"down_payment_default_percent": 5}}`,
+		`{"settings": {"down_payment_default_percent": 90}}`,
 		`{"settings": {"reservation_min_percent": 150}}`,
 		`{"settings": {"payment_term_min": 0}}`,
 		`{"settings": {"payment_term_min": 30, "payment_term_max": 24}}`,
